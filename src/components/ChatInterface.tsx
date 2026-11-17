@@ -11,6 +11,7 @@ import { object, type GenerationResult } from '@/lib/responses';
 import { generateVoice } from '@/lib/realtime';
 import { optionLabels, optionValue } from '@/lib/i18n';
 import { pollVideo, localizeImages, readApiResponse, requestHeaders } from '@/lib/client';
+import { estimateCost, extractActualUsd, formatUsd } from '@/lib/pricing';
 import ModelSummary from './ModelSummary';
 import ConsoleHint from './ConsoleHint';
 
@@ -201,6 +202,19 @@ function ModelChat({ draft, setDraft }: { draft: ModelDraft; setDraft: Dispatch<
 
   const attachmentsAllowed = kind !== 'tts' && !(kind === 'video' && mode === 'text');
   const accept = kind === 'stt' ? 'audio/*,.mp4,.webm,.pcm,.raw,.mulaw,.alaw' : kind === 'realtime' ? 'audio/*' : kind === 'video' && ['edit', 'extend'].includes(mode) ? 'video/mp4' : kind === 'chat' ? 'image/jpeg,image/png' : 'image/jpeg,image/png,image/webp';
+  const cost = estimateCost(selectedModel, prompt, normalizeParameters(selectedModel, params, mode), files, mode);
+  const actualUsd = result ? extractActualUsd(result.metadata) : null;
+  const costSummary = cost.unit === 'hour'
+    ? `${formatUsd(cost.minUsd)}/${t('Hours')}`
+    : cost.unit === 'min'
+      ? `${formatUsd(cost.minUsd)}/${t('Minutes')}`
+      : cost.unit === 's'
+        ? `${formatUsd(cost.minUsd)}–${formatUsd(cost.maxUsd)}/${t('Seconds')}`
+        : cost.minUsd !== cost.maxUsd
+          ? `${formatUsd(cost.minUsd)}–${formatUsd(cost.maxUsd)}`
+          : cost.exact
+            ? formatUsd(cost.minUsd)
+            : `≥${formatUsd(cost.minUsd)}`;
   return (
     <div className="chat-workspace flex flex-col h-full bg-gray-950 p-3 sm:p-4 lg:p-6 overflow-y-auto gap-4">
       <div className="sm:hidden"><ModelSummary /></div>
@@ -244,7 +258,13 @@ function ModelChat({ draft, setDraft }: { draft: ModelDraft; setDraft: Dispatch<
         {kind === 'tts' && !['mp3', 'wav'].includes(String(params.codec)) && <p className="text-amber-400 text-xs">{t('RAW help')}</p>}
         {kind === 'video' && ['edit', 'extend'].includes(mode) && <p className="text-xs text-gray-400">MP4: {mode === 'edit' ? '≤8.7' : '2–15'} {t('Seconds')}. {mode === 'extend' && `${t('Extend video')}: 2–10 ${t('Seconds')}.`} {t('Resolution')}: ≤720p ({t('Input')}).</p>}
         {attachmentsAllowed && <div className="flex gap-2 items-center text-xs text-gray-400"><input ref={fileInput} type="file" className="hidden" accept={accept} multiple={kind === 'image' || kind === 'chat' || mode === 'reference'} onChange={handleFiles} /><button onClick={() => fileInput.current?.click()} className="flex items-center gap-2 px-3 py-2 bg-gray-800 rounded text-gray-200"><Paperclip size={16} />{t('Attach')}</button><span>{t('Limits')}: {kind === 'chat' ? '20' : '25'} MiB / 50 MiB</span></div>}
-        <button onClick={() => generate()} disabled={isGenerating || isReading || (!prompt.trim() && !files.length && !referenceVoices.length)} className="self-end flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-6 py-2 rounded-lg"><Send size={16} />{t('Generate')}</button>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-gray-400">
+            <span>{t(cost.exact ? 'Final cost' : 'Estimated cost')}: <strong className="text-gray-200 font-medium" dir="ltr">{costSummary}</strong></span>
+            {actualUsd !== null && <span className="text-green-500 font-medium" dir="ltr">({t('Final cost')} API: {formatUsd(actualUsd)})</span>}
+          </div>
+          <button onClick={() => generate()} disabled={isGenerating || isReading || (!prompt.trim() && !files.length && !referenceVoices.length)} className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-5 py-2 rounded-lg shrink-0"><Send size={16} /><span>{t('Generate')}</span><span className="text-xs opacity-90 font-normal" dir="ltr">· {costSummary}</span></button>
+        </div>
       </fieldset>
       {kind === 'video' && <div className="flex items-center gap-2"><input aria-label="request_id" className={fieldClass} value={pendingId} onChange={e => setPendingId(e.target.value)} placeholder="request_id" disabled={isGenerating} /><button disabled={!pendingId.trim() || isGenerating} onClick={() => generate(true)} className="text-sm text-blue-400 disabled:opacity-40 shrink-0">{t('Check video')}</button></div>}
       {isReading && <p className="text-gray-400 text-sm">{t('Reading')}</p>}

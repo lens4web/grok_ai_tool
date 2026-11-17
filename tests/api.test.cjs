@@ -714,3 +714,34 @@ for (const model of xaiModels.filter(m => !m.outputModalities.includes('IMAGE') 
 test('Malformed JSON TTS audio cannot be presented as a successful audio result', () => {
   for (const value of ['https://evil.test/audio.mp3', 'AQ', '<html>']) assert.throws(() => normalizeResponse('tts', { audio: value }), /base64/);
 });
+test('Cost estimation, formatting and actual USD tick extraction match xAI pricing rules', () => {
+  const { estimateCost, extractActualUsd, formatUsd } = compiled('lib/pricing.js');
+  const find = id => xaiModels.find(m => m.id === id);
+
+  const imgGen = estimateCost(find('grok-imagine-image-2.0'), 'p', { resolution: '1k', quality: 'auto', n: 1 }, []);
+  assert.equal(imgGen.exact, true); assert.ok(Math.abs(imgGen.minUsd - 0.04) < 1e-9);
+
+  const imgEdit = estimateCost(find('grok-imagine-image-2.0'), 'p', { resolution: '2k', quality: 'auto', n: 2 }, [image(), image()]);
+  assert.equal(imgEdit.exact, true); assert.ok(Math.abs(imgEdit.minUsd - 0.18) < 1e-9);
+
+  const vid15 = estimateCost(find('grok-imagine-video-1.5'), 'p', { resolution: '1080p', duration: 8 }, [image()], 'image');
+  assert.equal(vid15.exact, true); assert.ok(Math.abs(vid15.minUsd - 2.01) < 1e-9);
+
+  const vidLite = estimateCost(find('grok-imagine-video-1.5-lite'), 'p', { resolution: '480p', duration: 5 }, [], 'text');
+  assert.equal(vidLite.exact, true); assert.ok(Math.abs(vidLite.minUsd - 0.10) < 1e-9);
+
+  const ttsCost = estimateCost(find('grok-tts'), 'a'.repeat(1000), {}, []);
+  assert.equal(ttsCost.exact, true); assert.ok(Math.abs(ttsCost.minUsd - 0.015) < 1e-9);
+
+  const chatCost = estimateCost(find('grok-4.7'), 'Hello world!', { instructions: '' }, []);
+  assert.equal(chatCost.exact, false); assert.ok(chatCost.minUsd > 0);
+
+  assert.equal(extractActualUsd({ usage: { cost_in_usd_ticks: 6400000000 } }), 0.64);
+  assert.equal(extractActualUsd({ cost_in_usd_ticks: 400000000 }), 0.04);
+  assert.equal(extractActualUsd({}), null);
+
+  assert.equal(formatUsd(0.04), '$0.04');
+  assert.equal(formatUsd(0.015), '$0.015');
+  assert.equal(formatUsd(0.000015), '<$0.0001');
+  assert.equal(formatUsd(0), '$0.00');
+});
