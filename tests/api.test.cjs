@@ -200,6 +200,16 @@ test('Temperature and top_p are mutually exclusive; JSON output has instructions
   assert.equal(built.body.temperature, undefined); assert.equal(built.body.top_p, 0.8); assert.match(built.body.instructions, /JSON/);
   assert.throws(() => buildRequest(input('grok-4.7', { parameters: { sampling: 'temperature', temperature: 1, top_p: 0.5 } })), ValidationError);
 });
+test('Chat moderation guidelines are omitted by default and serialized when enabled', () => {
+  const defaultBuilt = buildRequest(input('grok-4.7'));
+  assert.equal(defaultBuilt.body.guidelines, undefined);
+  const moderated = buildRequest(input('grok-4.7', { parameters: { guideline_nsfw: true, guideline_violence: true, guideline_profanity: true } }));
+  assert.deepEqual(moderated.body.guidelines, [
+    { type: 'policy', category: 'nsfw', behavior: 'decline' },
+    { type: 'policy', category: 'violence', behavior: 'decline' },
+    { type: 'policy', category: 'profanity', behavior: 'decline' },
+  ]);
+});
 test('Structured JSON Schema is passed in the Responses text format', () => {
   const schema = { name: 'answer', schema: { type: 'object', properties: {} }, strict: true };
   const built = buildRequest(input('grok-4.7', { parameters: { response_format: 'json_schema', json_schema: JSON.stringify(schema) } }));
@@ -219,8 +229,10 @@ test('Responses parsing handles output_text blocks, refusal, incomplete answers 
   assert.throws(() => normalizeResponse('chat', { status: 'incomplete', output: [] }), /лимит/);
   assert.equal(normalizeResponse('chat', { output: [{ type: 'message', content: [{ refusal: 'Отказ' }] }] }).content, 'Отказ');
 });
-test('Video parsing handles nested video.url, moderation, failed and expired jobs', () => {
-  assert.equal(normalizeResponse('video', { status: 'done', video: { url: 'https://vidgen.x.ai/video.mp4' } }).content, 'https://vidgen.x.ai/video.mp4');
+test('Video parsing handles nested video.url, usage ticks, moderation, failed and expired jobs', () => {
+  const videoRes = normalizeResponse('video', { status: 'done', video: { url: 'https://vidgen.x.ai/video.mp4', duration: 8 }, model: 'grok-imagine-video-1.5', usage: { cost_in_usd_ticks: 6400000000 } });
+  assert.equal(videoRes.content, 'https://vidgen.x.ai/video.mp4');
+  assert.equal(videoRes.metadata.usage.cost_in_usd_ticks, 6400000000);
   for (const data of [{ status: 'expired' }, { status: 'failed' }, { status: 'done', video: { url: 'https://vidgen.x.ai/v.mp4', respect_moderation: false } }, { status: 'done', video: {} }]) assert.throws(() => normalizeResponse('video', data));
 });
 test('Malformed input, model overrides and invalid files are rejected before upstream calls', async () => {
@@ -291,7 +303,7 @@ test('Voice model requests ephemeral token, never a chat or transcription endpoi
     assert.equal(url, 'https://api.x.ai/v1/realtime/client_secrets'); assert.deepEqual(JSON.parse(init.body), { expires_after: { seconds: 300 } });
     return fixture({ value: 'ephemeral', expires_at: 123 });
   };
-  const response = await POST(request(input('grok-voice-think-fast-2.0')));
+  const response = await POST(request(input('grok-voice-3.0')));
   assert.equal(response.status, 200); assert.equal((await response.json()).token, 'ephemeral');
 });
 test('PCM voice output produces a valid mono WAV container', async () => {
@@ -300,14 +312,14 @@ test('PCM voice output produces a valid mono WAV container', async () => {
   assert.equal(view.getUint32(24, true), 24000); assert.equal(view.getUint32(40, true), 4); assert.deepEqual([...bytes.slice(44)], [1,2,3,4]);
 });
 
-test('Realtime text turn waits for session.updated and collects audio plus transcript', async () => {
+test('Realtime text turn waits for session.updated, forwards tools and collects audio plus transcript', async () => {
   const { generateVoice } = compiled('lib/realtime.js');
   const Original = global.WebSocket;
   const sent = [];
   let closed = false;
   global.WebSocket = class {
     constructor(url, protocols) {
-      assert.match(url, /model=grok-voice-think-fast-2.0/);
+      assert.match(url, /model=grok-voice-3\.0/);
       assert.deepEqual(protocols, ['xai-client-secret.ephemeral']);
       queueMicrotask(() => this.onopen());
     }
@@ -323,9 +335,10 @@ test('Realtime text turn waits for session.updated and collects audio plus trans
     close() { closed = true; }
   };
   try {
-    const result = await generateVoice('ephemeral', 'grok-voice-think-fast-2.0', 'Привет', [], { voice: 'eve', reasoning_effort: 'high', speed: 1 }, new AbortController().signal);
+    const result = await generateVoice('ephemeral', 'grok-voice-3.0', 'Привет', [], { voice: 'eve', reasoning_effort: 'high', speed: 1, web_search: true, x_search: true }, new AbortController().signal);
     assert.deepEqual(sent.map(e => e.type), ['session.update', 'conversation.item.create', 'response.create']);
     assert.equal(sent[0].session.turn_detection, null); assert.equal(sent[0].session.audio.output.format.type, 'audio/pcm');
+    assert.deepEqual(sent[0].session.tools, [{ type: 'web_search' }, { type: 'x_search' }]);
     assert.equal(result.mime, 'audio/wav'); assert.equal(result.metadata.transcript, 'Ответ'); assert.ok(closed);
     URL.revokeObjectURL(result.content);
   } finally { global.WebSocket = Original; }
@@ -344,7 +357,7 @@ test('Realtime errors, early socket closure and cancellation reject and clean up
         }); }
         close() { closed = true; }
       };
-      await assert.rejects(generateVoice('token', 'grok-voice-think-fast-2.0', 'Hello', [], {}, abort.signal));
+      await assert.rejects(generateVoice('token', 'grok-voice-3.0', 'Hello', [], {}, abort.signal));
       assert.ok(closed);
     }
   } finally { global.WebSocket = Original; }
@@ -367,7 +380,7 @@ test('Cancellation interrupts pending polling immediately', async () => {
 });
 
 test('Older image models reject new 2.0-only aspect ratios and more than 3 source images', () => {
-  for (const model of ['grok-imagine-image', 'grok-imagine-image-quality']) {
+  for (const model of ['grok-imagine-image']) {
     assert.throws(() => buildRequest(input(model, { parameters: { aspect_ratio: '21:9' } })), ValidationError);
     assert.throws(() => buildRequest(input(model, { files: [image(), image(), image(), image()] })), ValidationError);
   }
@@ -418,7 +431,7 @@ test('Every model has a translated summary and a sourced API date or explicit un
     assert.ok(/^https:\/\/(docs\.)?x\.ai\//.test(info.source), model.id);
     if (info.released) {
       assert.match(info.released, /^2026-\d{2}-\d{2}$/);
-      assert.ok(info.released <= '2026-10-04');
+      assert.ok(info.released <= '2026-11-17');
       for (const [locale] of languages) assert.ok(formatReleaseDate(info.released, locale));
     } else assert.equal(model.id, 'grok-4.3');
   }

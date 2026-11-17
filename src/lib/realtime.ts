@@ -49,10 +49,15 @@ export async function generateVoice(token: string, model: string, prompt: string
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) { abort(); return; }
     const send = (value: unknown) => socket.send(JSON.stringify(value));
+    const tools = [
+      ...(params.web_search ? [{ type: 'web_search' }] : []),
+      ...(params.x_search ? [{ type: 'x_search' }] : []),
+    ];
     socket.onopen = () => send({ type: 'session.update', session: {
       voice: params.custom_voice_id || params.voice,
       instructions: params.instructions || 'Отвечай на языке пользователя.',
       reasoning: { effort: params.reasoning_effort }, turn_detection: null,
+      ...(tools.length ? { tools } : {}),
       audio: { input: { format: { type: 'audio/pcm', rate: 24000 } }, output: { format: { type: 'audio/pcm', rate: 24000 }, speed: params.speed } },
     } });
     socket.onerror = () => fail(new Error('Не удалось подключиться к Realtime API xAI.'));

@@ -56,7 +56,7 @@ export function normalizeResponse(kind: string, value: unknown): GenerationResul
     if (video.respect_moderation === false) throw new Error('Видео заблокировано модерацией xAI.');
     const url = mediaUrl(video.url, 'video');
     if (!url) throw new Error('В завершённом ответе API нет video.url.');
-    return { type: 'video', content: url, metadata: { duration: video.duration, model: data.model } };
+    return { type: 'video', content: url, metadata: { duration: video.duration, model: data.model, ...(data.usage !== undefined ? { usage: data.usage } : {}) } };
   }
   if (kind === 'tts') {
     const mime = typeof data.content_type === 'string' && data.content_type.startsWith('audio/') ? data.content_type : 'audio/mpeg';

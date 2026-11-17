@@ -93,6 +93,12 @@ export function buildRequest(raw: unknown): BuiltRequest {
       body.text = { format: { type: 'json_schema', name: format.name, schema: format.schema, ...(format.strict === undefined ? {} : { strict: format.strict }) } };
     }
     body.tools = [ ...(p.web_search ? [{ type: 'web_search' }] : []), ...(p.x_search ? [{ type: 'x_search' }] : [])];
+    const guidelines = [
+      ...(p.guideline_nsfw ? [{ type: 'policy', category: 'nsfw', behavior: 'decline' }] : []),
+      ...(p.guideline_violence ? [{ type: 'policy', category: 'violence', behavior: 'decline' }] : []),
+      ...(p.guideline_profanity ? [{ type: 'policy', category: 'profanity', behavior: 'decline' }] : []),
+    ];
+    if (guidelines.length) body.guidelines = guidelines;
     body.store = false;
   } else if (kind === 'image') {
     assert(prompt.trim(), 'Введите описание изображения или правок.');

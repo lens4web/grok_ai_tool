@@ -50,6 +50,7 @@ export function getOptions(model: AIModel, params: Parameters = {}, mode: VideoM
       select('image_detail', 'Детализация входных изображений', ['auto', 'low', 'high'], 'auto'),
       text('instructions', 'Системная инструкция'),
       bool('web_search', 'Поиск в интернете'), bool('x_search', 'Поиск в X'),
+      bool('guideline_nsfw', 'Фильтр NSFW'), bool('guideline_violence', 'Фильтр насилия'), bool('guideline_profanity', 'Фильтр нецензурной лексики'),
     ];
     case 'image': return [
       select('resolution', 'Разрешение', model.supportedParams?.resolutions ?? ['1k', '2k'], '1k'),
@@ -89,6 +90,7 @@ export function getOptions(model: AIModel, params: Parameters = {}, mode: VideoM
       select('reasoning_effort', 'Рассуждения', ['none', 'high'], 'high'),
       number('speed', 'Скорость речи', 0.7, 1.5, 1, 0.1),
       text('instructions', 'Системная инструкция'),
+      bool('web_search', 'Поиск в интернете'), bool('x_search', 'Поиск в X'),
     ];
   }
 }

@@ -30,6 +30,7 @@ export const optionLabels: Record<string, string> = {
   codec: 'Audio format', sample_rate: 'Frequency', bit_rate: 'Bitrate', speed: 'Speed', text_normalization: 'Normalization', with_timestamps: 'Timestamps',
   replace: 'Pronunciation', format: 'Number formatting', diarize: 'Speakers', multichannel: 'Multichannel', filler_words: 'Filler words',
   vad_threshold: 'VAD', audio_format: 'Audio format', channels: 'Channels', keyterms: 'Keyterms',
+  guideline_nsfw: 'Decline NSFW', guideline_violence: 'Decline violence', guideline_profanity: 'Decline profanity',
 };
 // Protocol names, model IDs, codecs, schema fields and voice IDs are never translated.
 export function optionValue(locale: Locale, value: string | number) {

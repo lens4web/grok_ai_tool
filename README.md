@@ -30,16 +30,17 @@ Designed from the ground up with **zero-trust security principles**, Grok AI Stu
 
 ### 🧠 1. Text Generation & Deep Reasoning
 - **Next-Gen Models**: Direct support for `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20`, and `grok-build-0.1`.
-- **Reasoning Controls**: Adjust reasoning effort (`none`, `low`, `medium`, `high`) for models that support chain-of-thought exploration.
+- **Reasoning Controls**: Adjust reasoning effort (`none`, `low`, `medium`, `high`, `xhigh`) for models that support chain-of-thought exploration.
+- **Custom Moderation Guidelines**: Optional per-request `guidelines` toggles to enforce `decline` policies for `nsfw`, `violence`, and `profanity`.
 - **Search Augmentation**: Toggle live Web Search and X (Twitter) search grounding for up-to-the-minute real-world information.
 - **Structured Outputs**: Full support for JSON Mode and strict `JSON Schema` validation.
 - **System Instructions**: Set dedicated system directives, control token budgets, and fine-tune sampling parameters (`temperature` vs `top_p`).
 
 ### 🎨 2. Image Studio (Generation & Inpainting)
-- **Imagine Image 2.0 & Pro**: Create photorealistic images with `grok-imagine-image-2.0` and classic `grok-imagine-image`.
-- **Quality Modes**: Switch between `speed` (fast iterations) and `quality` (high-fidelity rendering) on Image 2.0.
-- **Flexible Aspect Ratios & Resolutions**: Support for 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 21:9, and 1k/2k resolutions.
-- **Image Editing & Inpainting**: Upload up to 5 reference images to guide edits, styles, and character consistency.
+- **Imagine Image 2.0 & Classic**: Create photorealistic images with `grok-imagine-image-2.0` and classic `grok-imagine-image`.
+- **Quality Modes**: Switch between `auto`, `low` (fast iterations), and `medium` (higher detail) on Image 2.0.
+- **Flexible Aspect Ratios & Resolutions**: Support for 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 21:9, 5:2, and `1k`/`1.5k`/`2k` resolutions.
+- **Image Editing & Inpainting**: Upload up to 5 reference images on Image 2.0 (3 on classic) to guide edits, styles, and character consistency.
 - **Secure Media Proxies**: Downloaded images are validated via file signatures (JPEG, PNG, WebP) and served as local Blob URLs without leaking credentials.
 
 ### 🎬 3. Video Synthesis Studio
@@ -61,16 +62,16 @@ Designed from the ground up with **zero-trust security principles**, Grok AI Stu
 ### 🎙️ 4. Audio, Speech & Realtime Voice
 - **Grok Text-to-Speech (TTS)**:
   - High-fidelity voice generation using `/v1/tts`.
-  - 28 built-in studio voices (e.g., `eve`, `adam`, `steve`, `victoria`, `leo`, `charlie`, `bella`, etc.) plus custom voice IDs.
-  - Formats: MP3 (configurable bitrate 32–320 kbps), WAV, PCM, μ-law, and A-law (8 kHz to 48 kHz).
+  - 28 built-in studio voices (e.g., `eve`, `ara`, `leo`, `rex`, `sal`, `orion`, `celeste`, etc.) plus custom voice IDs.
+  - Formats: MP3 (configurable bitrate 32–192 kbps), WAV, PCM, μ-law, and A-law (8 kHz to 48 kHz).
   - Speech rate tuning, text normalization, word-level timestamps, and custom JSON pronunciation lexicons.
   - Up to 60,000 characters per synthesis request.
 - **Voice Transcribe 2.0 (STT)**:
   - Fast, accurate multipart transcription via `/v1/stt`.
   - Speaker diarization, channel separation, voice activity detection (VAD), number formatting, and filler word filtering.
-- **Voice Think Fast 2.0 (Realtime Voice)**:
-  - Interactive low-latency voice interaction via WebSocket with ephemeral session tokens.
-  - Bidirectional text and audio streaming with instant response synthesis.
+- **Grok Voice 3.0 (Realtime Voice)**:
+  - Flagship Speech-to-Speech interaction via WebSocket (`grok-voice-3.0`) with ephemeral session tokens.
+  - Bidirectional text and audio streaming, reasoning effort control (`high` / `none`), and live `web_search` / `x_search` tools.
 
 ### 🌍 5. Internationalization & Ergonomics
 - **20 Languages Supported**: English, Russian, Spanish, French, German, Portuguese, Italian, Chinese, Japanese, Korean, Arabic, Hindi, Bengali, Turkish, Indonesian, Vietnamese, Thai, Ukrainian, Persian, and Urdu.
@@ -133,14 +134,14 @@ Grok AI Studio is architected specifically to safely operate in untrusted enviro
 
 | Capability | Models | Endpoints & Key Parameters |
 | :--- | :--- | :--- |
-| **Reasoning & Chat** | `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20`, `grok-build-0.1` | `/v1/responses`<br>• Temperature / Top-P<br>• Reasoning effort (`none`, `low`, `medium`, `high`)<br>• Web & X search grounding<br>• JSON Schema structured output |
-| **Image Synthesis** | `grok-imagine-image-2.0`<br>`grok-imagine-image` | `/images/generations`, `/images/edits`<br>• Aspect ratios: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 21:9<br>• Quality modes (`speed` / `quality`)<br>• Up to 5 reference images |
+| **Reasoning & Chat** | `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20`, `grok-build-0.1` | `/v1/responses`<br>• Temperature / Top-P<br>• Reasoning effort (`none`, `low`, `medium`, `high`, `xhigh`)<br>• Custom moderation `guidelines` (`nsfw`, `violence`, `profanity`)<br>• Web & X search grounding<br>• JSON Schema structured output |
+| **Image Synthesis** | `grok-imagine-image-2.0`<br>`grok-imagine-image` | `/images/generations`, `/images/edits`<br>• Aspect ratios: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 21:9, 5:2<br>• Quality modes (`auto`, `low`, `medium`) & 1k/1.5k/2k<br>• Up to 5 reference images |
 | **Video 1.5** | `grok-imagine-video-1.5` | `/v1/videos/generations`<br>• Text-to-video, image animation, multi-reference<br>• Keyframes, locked start & end frames<br>• Reference voice binding (`<AUDIO_0>`…`<AUDIO_2>`)<br>• Resolutions: 480p, 720p, 1080p |
 | **Video 1.5 Lite** | `grok-imagine-video-1.5-lite` | `/v1/videos/generations`<br>• Ultra-fast generation with native lip-sync audio<br>• Single-image animation or text-to-video<br>• Resolutions: 480p, 720p, 1080p |
 | **Video Edit & Extend** | `grok-imagine-video` (Classic) | `/v1/videos/edits`, `/v1/videos/extensions`<br>• Extend clip by 2–10 seconds<br>• Edit clip up to 8.7 seconds |
 | **Text-to-Speech (TTS)** | `grok-tts` | `/v1/tts`<br>• 28 preset voices or custom voice IDs<br>• MP3, WAV, PCM, μ-law, A-law<br>• Word timestamps & pronunciation dictionaries |
 | **Speech-to-Text (STT)** | `grok-voice-transcribe-2.0` | `/v1/stt`<br>• Multipart audio upload<br>• Speaker diarization, VAD, number formatting |
-| **Realtime Voice** | `grok-voice-think-fast-2.0` | Bidirectional WebSocket<br>• Ephemeral tokens, interactive bidirectional audio |
+| **Realtime Voice** | `grok-voice-3.0` | Bidirectional WebSocket<br>• Ephemeral tokens, interactive speech-to-speech<br>• Web & X search tools, reasoning effort (`high` / `none`) |
 
 ---
 

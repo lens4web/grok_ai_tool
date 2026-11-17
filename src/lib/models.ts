@@ -125,21 +125,10 @@ export const xaiModels: AIModel[] = [
   
   // Image Generation Models
   {
-    id: 'grok-imagine-image-quality',
-    name: 'Grok Imagine Pro',
-    provider: 'xAI',
-    description: 'Создание изображений максимального качества и реализма.',
-    inputModalities: ['TEXT', 'IMAGE'],
-    outputModalities: ['IMAGE'],
-    pricing: { image: 0.05, dynamic: true },
-    maxAttachments: 3,
-    supportedParams: { resolutions: ['1k', '1.5k', '2k'] },
-  },
-  {
     id: 'grok-imagine-image-2.0',
     name: 'Grok Imagine 2.0',
     provider: 'xAI',
-    description: 'Генерация высококачественных изображений 2-го поколения.',
+    description: 'Актуальная модель генерации и редактирования изображений (1K–2K, качество low/medium/auto, до 5 референсов).',
     inputModalities: ['TEXT', 'IMAGE'],
     outputModalities: ['IMAGE'],
     pricing: { image: 0.04, dynamic: true },
@@ -193,11 +182,11 @@ export const xaiModels: AIModel[] = [
 
   // Audio Models
   {
-    id: 'grok-voice-think-fast-2.0',
+    id: 'grok-voice-3.0',
     kind: 'realtime',
-    name: 'Grok Voice Think Fast 2.0',
+    name: 'Grok Voice 3.0',
     provider: 'xAI',
-    description: 'Быстрая двусторонняя потоковая аудио-коммуникация.',
+    description: 'Флагманская модель speech-to-speech для голосового общения в реальном времени с поддержкой веб-поиска.',
     inputModalities: ['TEXT', 'AUDIO'],
     outputModalities: ['TEXT', 'AUDIO'],
     pricing: { audio: 4.80, audioUnit: 'час', textInput: 0.004 },
