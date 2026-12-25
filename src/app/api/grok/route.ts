@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { buildRequest, ValidationError } from '../../../lib/requests';
 import { modelKind } from '../../../lib/models';
 import { errorMessage, normalizeResponse, object } from '../../../lib/responses';
+import { chatStream } from '../../../lib/stream';
 import { beginGeneration, getSession, limitSession, readBoundedJson, redactSecrets, requireSameOrigin, SecurityError } from '../../../lib/security';
 import { downloadVideo } from '../../../lib/video';
 import { receiveImages } from '../../../lib/images';
@@ -12,10 +13,10 @@ const baseUrl = 'https://api.x.ai/v1';
 const headers = { 'Cache-Control': 'no-store', Vary: 'Cookie, Origin, Sec-Fetch-Site' };
 function json(data: unknown, status = 200) { return NextResponse.json(redactSecrets(data), { status, headers }); }
 
-async function upstream(req: NextRequest, endpoint: string, init: RequestInit = {}) {
+async function upstream(req: NextRequest, endpoint: string, init: RequestInit = {}, abort?: AbortSignal) {
   return fetch(`${baseUrl}${endpoint}`, {
     ...init, cache: 'no-store', redirect: 'error',
-    signal: AbortSignal.any([req.signal, AbortSignal.timeout(endpoint === '/responses' ? 3_600_000 : endpoint === '/tts' ? 600_000 : 120_000)]),
+    signal: AbortSignal.any([req.signal, ...(abort ? [abort] : []), AbortSignal.timeout(endpoint === '/responses' ? 3_600_000 : endpoint === '/tts' ? 900_000 : endpoint.startsWith('/images/') ? 300_000 : 120_000)]),
     headers: { Authorization: `Bearer ${getSession(req).key}`, ...init.headers },
   });
 }
@@ -46,8 +47,12 @@ export async function POST(req: NextRequest) {
     const session = getSession(req);
     limitSession(session, true);
     release = beginGeneration(session);
-    const { model, endpoint, body, input } = buildRequest(await readBoundedJson(req));
+    const payload = await readBoundedJson(req);
+    const { model, endpoint, body, input } = buildRequest(payload);
     const kind = modelKind(model);
+    const stream = kind === 'chat' && object(payload).stream === true;
+    if (stream) body.stream = true;
+    const abort = new AbortController();
     if (kind === 'video' && session.jobs.size >= 100) throw new SecurityError(429, 'Video history limit reached. Reconnect your key to start a new session.');
     let requestBody: BodyInit;
     let requestHeaders: Record<string, string> = {};
@@ -55,6 +60,7 @@ export async function POST(req: NextRequest) {
       const form = new FormData();
       for (const [key, val] of Object.entries(body)) {
         if (key === 'keyterms') { for (const term of val as string[]) form.append('keyterm', term); }
+        else if (Array.isArray(val)) { for (const item of val) form.append(key, String(item)); }
         else if (val !== '') form.append(key, String(val));
       }
       const file = input.files[0];
@@ -65,9 +71,17 @@ export async function POST(req: NextRequest) {
       requestHeaders = { 'Content-Type': 'application/json' };
       requestBody = JSON.stringify(body);
     }
-    const response = await upstream(req, endpoint, { method: 'POST', headers: requestHeaders, body: requestBody });
+    const response = await upstream(req, endpoint, { method: 'POST', headers: requestHeaders, body: requestBody }, abort.signal);
     if (!response.ok) return upstreamError(response);
     const contentType = response.headers.get('content-type')?.split(';')[0] ?? '';
+    if (stream && contentType === 'text/event-stream' && response.body) {
+      const finish = release;
+      release = undefined; // The stream owns the slot until it ends or the browser disconnects.
+      const { key } = session;
+      return new NextResponse(chatStream(response.body, value => redactSecrets(value, key), () => { finish(); abort.abort(); }), {
+        headers: { ...headers, 'Cache-Control': 'no-store, no-transform', 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no' },
+      });
+    }
     if (kind === 'tts' && (contentType.startsWith('audio/') || contentType === 'application/octet-stream')) {
       const bytes = await readMediaBytes(response, 256 * 1024 * 1024, AbortSignal.any([req.signal, AbortSignal.timeout(120000)]));
       if (!bytes.length) throw new Error('API вернул пустой аудиофайл.');
@@ -108,7 +122,7 @@ export async function GET(req: NextRequest) {
     const response = await upstream(req, `/videos/${encodeURIComponent(requestId)}`);
     if (!response.ok) return upstreamError(response);
     const data = object(await readJson(response));
-    if (data.status === 'pending') return json({ status: 'pending', request_id: requestId }, 202);
+    if (data.status === 'pending') return json({ status: 'pending', request_id: requestId, ...(typeof data.progress === 'number' ? { progress: data.progress } : {}) }, 202);
     if (data.status !== 'done' && data.status !== 'failed' && data.status !== 'expired') throw new Error(errorMessage(data));
     const result = normalizeResponse('video', data);
     if (download) {

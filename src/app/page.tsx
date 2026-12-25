@@ -9,7 +9,7 @@ import SiteFooter from "@/components/SiteFooter";
 
 export default function Home() {
   return (
-      <div className="flex flex-col h-dvh overflow-hidden pb-10 bg-gray-950 text-gray-100 font-sans selection:bg-blue-600 selection:text-white">
+      <div className="flex flex-col h-dvh overflow-hidden bg-gray-950 text-gray-100 font-sans selection:bg-blue-600 selection:text-white">
         <Header />
         <div className="workspace-row flex flex-1 min-h-0 overflow-hidden">
           <ModelSidebar />
@@ -17,8 +17,7 @@ export default function Home() {
             <ChatInterface />
           </main>
         </div>
-        <SiteFooter />
-        <DebugConsole />
+        <DebugConsole><SiteFooter /></DebugConsole>
       </div>
   );
 }

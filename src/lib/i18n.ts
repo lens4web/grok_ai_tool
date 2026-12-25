@@ -29,6 +29,7 @@ export const optionLabels: Record<string, string> = {
   duration: 'Duration', generate_audio: 'Generate audio', voice_id: 'Voice', voice: 'Voice', custom_voice_id: 'Custom', language: 'Speech language',
   codec: 'Audio format', sample_rate: 'Frequency', bit_rate: 'Bitrate', speed: 'Speed', text_normalization: 'Normalization', with_timestamps: 'Timestamps',
   replace: 'Pronunciation', format: 'Number formatting', diarize: 'Speakers', multichannel: 'Multichannel', filler_words: 'Filler words',
+  code_execution: 'Code execution', image_generation: 'Image tool', redact: 'Redaction',
   vad_threshold: 'VAD', audio_format: 'Audio format', channels: 'Channels', keyterms: 'Keyterms',
   guideline_nsfw: 'Decline NSFW', guideline_violence: 'Decline violence', guideline_profanity: 'Decline profanity',
 };

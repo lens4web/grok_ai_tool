@@ -1,5 +1,6 @@
 import type { Attachment, Parameters } from './options';
 import type { GenerationResult } from './responses';
+import { dataUrlBlob } from './client';
 
 function encode(bytes: Uint8Array): string {
   let binary = '';
@@ -22,7 +23,7 @@ export function pcmWav(chunks: Uint8Array[], rate = 24000): Blob {
 async function inputPcm(file: Attachment): Promise<Uint8Array> {
   const context = new AudioContext();
   try {
-    const source = await context.decodeAudioData(await (await fetch(file.url)).arrayBuffer());
+    const source = await context.decodeAudioData(await dataUrlBlob(file.url).arrayBuffer());
     const offline = new OfflineAudioContext(1, Math.ceil(source.duration * 24000), 24000);
     const node = offline.createBufferSource(); node.buffer = source; node.connect(offline.destination); node.start();
     const samples = (await offline.startRendering()).getChannelData(0);
@@ -81,7 +82,8 @@ export async function generateVoice(token: string, model: string, prompt: string
           if (data.response?.status === 'failed' || data.response?.status === 'cancelled') { fail(new Error(data.response?.status_details?.error?.message || 'Голосовая генерация не завершена.')); return; }
           if (!chunks.length && !transcript) { fail(new Error('Голосовая модель вернула пустой ответ.')); return; }
           settled = true; cleanup();
-          resolve(chunks.length ? { type: 'audio', content: URL.createObjectURL(pcmWav(chunks)), mime: 'audio/wav', metadata: { transcript } } : { type: 'text', content: transcript });
+          const audio = chunks.length ? pcmWav(chunks) : undefined;
+          resolve(audio ? { type: 'audio', content: URL.createObjectURL(audio), blobs: [audio], mime: 'audio/wav', metadata: { transcript } } : { type: 'text', content: transcript });
         }
       } catch (error) { fail(error instanceof Error ? error : new Error('Некорректное событие Realtime API.')); }
     };

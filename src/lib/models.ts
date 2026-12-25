@@ -109,20 +109,10 @@ export const xaiModels: AIModel[] = [
     pricing: { prompt: 1.25, completion: 2.50, dynamic: true },
     contextWindow: 1000000,
     maxAttachments: 50,
-    supportedParams: { reasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
+    // For this model effort selects the team size: low/medium = 4 agents, high/xhigh = 16.
+    supportedParams: { reasoningEfforts: ['low', 'high'] },
   },
-  {
-    id: 'grok-build-0.1',
-    name: 'Grok Build 0.1',
-    provider: 'xAI',
-    description: 'Специализированная и сверхбыстрая модель для генерации кода (Grok Code Fast).',
-    inputModalities: ['TEXT', 'IMAGE'],
-    outputModalities: ['TEXT'],
-    pricing: { prompt: 1.00, completion: 2.00, dynamic: true },
-    contextWindow: 256000,
-    maxAttachments: 50,
-  },
-  
+
   // Image Generation Models
   {
     id: 'grok-imagine-image-2.0',
@@ -152,11 +142,11 @@ export const xaiModels: AIModel[] = [
     id: 'grok-imagine-video-1.5',
     name: 'Grok Imagine Video 1.5',
     provider: 'xAI',
-    description: 'Генерация видео по тексту и изображениям. Поддерживает закреплённые кадры и встроенные голоса; аудиофайлы-референсы доступны отдельным партнёрам xAI.',
+    description: 'Генерация видео по тексту и изображениям, до 14 референсов. Поддерживает закреплённые кадры и встроенные голоса; аудиофайлы-референсы доступны отдельным партнёрам xAI.',
     inputModalities: ['TEXT', 'IMAGE', 'AUDIO'],
     outputModalities: ['VIDEO'],
     pricing: { video: 0.08, dynamic: true },
-    maxAttachments: 13,
+    maxAttachments: 20, // 14 references + first + last + 4 keyframes
   },
   {
     id: 'grok-imagine-video-1.5-lite',
@@ -216,6 +206,15 @@ export const xaiModels: AIModel[] = [
   }
 ];
 
-export function modelKind(model: AIModel) {
+export type ModelKind = NonNullable<AIModel['kind']>;
+export const MULTI_AGENT_MODEL = 'grok-4.20-multi-agent-0309';
+export function modelKind(model: AIModel): ModelKind {
   return model.kind ?? (model.outputModalities.includes("VIDEO") ? "video" : model.outputModalities.includes("IMAGE") ? "image" : "chat");
 }
+
+export type ModelGroup = 'Text' | 'Image' | 'Video' | 'Voice';
+export function modelGroup(model: AIModel): ModelGroup {
+  const kind = modelKind(model);
+  return kind === 'chat' ? 'Text' : kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : 'Voice';
+}
+export const modelGroups = (['Text', 'Image', 'Video', 'Voice'] as const).map(group => ({ group, models: xaiModels.filter(model => modelGroup(model) === group) }));

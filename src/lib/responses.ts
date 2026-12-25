@@ -5,6 +5,8 @@ export interface GenerationResult {
   mime?: string;
   sourceUrl?: string;
   metadata?: unknown;
+  reasoning?: string;
+  blobs?: Blob[]; // Browser only: the files behind content/urls, in the same order.
 }
 export function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -24,6 +26,21 @@ function mediaUrl(value: unknown, type: string): string | undefined {
   const mimes: Record<string, string> = { image: '(?:png|jpeg|webp)', audio: '(?:mpeg|wav|pcm|basic)', video: 'mp4' };
   if (new RegExp(`^data:${type}/${mimes[type]};base64,[A-Za-z0-9+/]+={0,2}$`).test(value)) return value;
 }
+// Images made by the image_generation tool arrive as bare base64 without a MIME type.
+function toolImages(output: unknown): string[] {
+  if (!Array.isArray(output)) return [];
+  return output.map(object).filter(item => item.type === 'image_generation_call' && typeof item.result === 'string').flatMap(item => {
+    const base64 = String(item.result);
+    const mime = base64.startsWith('iVBORw0KGgo') ? 'image/png' : base64.startsWith('/9j/') ? 'image/jpeg' : base64.startsWith('UklGR') ? 'image/webp' : undefined;
+    const url = mime && mediaUrl(`data:${mime};base64,${base64}`, 'image');
+    return url ? [url] : [];
+  });
+}
+function reasoningSummary(output: unknown): string {
+  if (!Array.isArray(output)) return '';
+  return output.map(object).filter(item => item.type === 'reasoning' && Array.isArray(item.summary))
+    .flatMap(item => (item.summary as unknown[]).map(part => String(object(part).text ?? ''))).filter(Boolean).join('\n\n');
+}
 export function normalizeResponse(kind: string, value: unknown): GenerationResult {
   const data = object(value);
   if (data.error) throw new Error(errorMessage(data));
@@ -39,8 +56,9 @@ export function normalizeResponse(kind: string, value: unknown): GenerationResul
       });
     }).join('\n');
     if (!text && Array.isArray(data.choices)) text = String(object(object(data.choices[0]).message).content ?? '');
-    if (!text.trim()) throw new Error(data.status === 'incomplete' ? 'Ответ не завершён: проверьте лимит токенов, включая рассуждения.' : 'API вернул пустой текстовый ответ.');
-    return { type: 'text', content: text, metadata: { status: data.status, usage: data.usage, ...(data.status === 'incomplete' ? { warning: 'Ответ не завершён.', incomplete_details: data.incomplete_details } : {}), ...(kind === 'stt' ? { language: data.language, duration: data.duration, words: data.words, channels: data.channels } : {}) } };
+    const images = kind === 'chat' ? toolImages(data.output) : [], reasoning = kind === 'chat' ? reasoningSummary(data.output) : '';
+    if (!text.trim() && !images.length) throw new Error(data.status === 'incomplete' ? 'Ответ не завершён: проверьте лимит токенов, включая рассуждения.' : 'API вернул пустой текстовый ответ.');
+    return { type: 'text', content: text, ...(images.length ? { urls: images } : {}), ...(reasoning ? { reasoning } : {}), metadata: { status: data.status, usage: data.usage, ...(data.status === 'incomplete' ? { warning: 'Ответ не завершён.', incomplete_details: data.incomplete_details } : {}), ...(kind === 'stt' ? { language: data.language, duration: data.duration, words: data.words, channels: data.channels } : {}) } };
   }
   if (kind === 'image') {
     const urls = Array.isArray(data.data) ? data.data.map(item => {

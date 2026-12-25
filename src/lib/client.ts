@@ -1,5 +1,6 @@
 export function requestHeaders(json = false): Record<string, string> { return { 'X-Grok-Request': '1', ...(json ? { 'Content-Type': 'application/json' } : {}) }; }
 import { errorMessage, object, type GenerationResult } from './responses';
+import type { ChatEvent } from './stream';
 export async function readApiResponse(response: Response, reportExpiredSession = true): Promise<Record<string, unknown>> {
   let data: unknown;
   try { data = await response.json(); } catch { throw new Error(`Сервер вернул ответ не в JSON (HTTP ${response.status}).`); }
@@ -7,20 +8,66 @@ export async function readApiResponse(response: Response, reportExpiredSession =
   if (!response.ok) throw new Error(errorMessage(data));
   return object(data);
 }
-export async function localizeImages(result: GenerationResult, signal: AbortSignal): Promise<GenerationResult> {
-  const urls: string[] = [];
+// Reads the newline-delimited events of a streamed text answer. JSON answers are accepted too.
+export async function readChatStream(response: Response, onEvent: (event: ChatEvent) => void): Promise<GenerationResult> {
+  if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('application/x-ndjson')) {
+    const data = await readApiResponse(response);
+    if (!data.result) throw new Error('Сервер не вернул результат генерации.');
+    return data.result as unknown as GenerationResult;
+  }
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let buffer = '';
   try {
-    for (const source of result.urls ?? [result.content]) {
-      if (!/^data:image\/(png|jpeg|webp);base64,/.test(source)) throw new Error('Сервер не вернул файл изображения.');
-      const blob = await (await fetch(source, { signal })).blob();
-      signal.throwIfAborted();
-      if (!blob.size) throw new Error('Сервер вернул пустое изображение.');
-      urls.push(URL.createObjectURL(blob));
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      if (done && buffer) lines.push(buffer);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line) as ChatEvent;
+        if (event.type === 'result') return event.result;
+        if (event.type === 'error') throw new Error(event.error);
+        onEvent(event);
+      }
+      if (done) throw new Error('Соединение с сервером прервано до завершения ответа.');
     }
-    return { ...result, content: urls[0], urls, sourceUrl: result.sourceUrl ?? result.content };
-  } catch (error) { urls.forEach(url => URL.revokeObjectURL(url)); throw error; }
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
-export async function pollVideo(requestId: string, signal: AbortSignal, onStatus: (value: string) => void): Promise<GenerationResult> {
+// The page's CSP does not allow fetch() of data: and blob: URLs, so files are decoded here.
+export function dataUrlBlob(source: string): Blob {
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(source);
+  if (!match) throw new Error('Требуется корректный base64 data URI файла.');
+  const binary = atob(match[2]), bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: match[1] });
+}
+export function readDataUrl(file: Blob, name = 'file'): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error(`Не удалось прочитать ${name}.`));
+    reader.readAsDataURL(file);
+  });
+}
+// Turns media received as data URLs into local files with short blob: addresses.
+export async function localizeMedia(result: GenerationResult, signal: AbortSignal): Promise<GenerationResult> {
+  if (result.type === 'video' || (result.type === 'text' && !result.urls?.length)) return result;
+  if (result.type === 'audio') {
+    if (!result.content.startsWith('data:audio/')) return result;
+    const blob = dataUrlBlob(result.content);
+    return { ...result, content: URL.createObjectURL(blob), blobs: [blob] };
+  }
+  const blobs = (result.urls ?? [result.content]).map(source => {
+    if (!/^data:image\/(png|jpeg|webp);base64,/.test(source)) throw new Error('Сервер не вернул файл изображения.');
+    return dataUrlBlob(source);
+  });
+  signal.throwIfAborted();
+  const urls = blobs.map(blob => URL.createObjectURL(blob));
+  return result.type === 'text' ? { ...result, urls, blobs } : { ...result, content: urls[0], urls, blobs, sourceUrl: result.sourceUrl };
+}
+export async function pollVideo(requestId: string, signal: AbortSignal, onStatus: (value: string, progress?: number) => void): Promise<GenerationResult> {
   const deadline = Date.now() + 15 * 60 * 1000;
   let failures = 0;
   while (Date.now() < deadline) {
@@ -50,10 +97,10 @@ export async function pollVideo(requestId: string, signal: AbortSignal, onStatus
         const blob = await media.blob();
         signal.throwIfAborted();
         if (!blob.size) throw new Error('Сервер вернул пустой видеофайл.');
-        return { ...result, sourceUrl: result.content, content: URL.createObjectURL(blob), mime: 'video/mp4' };
+        return { ...result, sourceUrl: result.content, content: URL.createObjectURL(blob), blobs: [blob], mime: 'video/mp4' };
       }
       if (data.status !== 'pending') throw new Error('Неизвестный статус задания видео.');
-      onStatus(`Видео генерируется. Задание: ${requestId}`);
+      onStatus(`Видео генерируется. Задание: ${requestId}`, typeof data.progress === 'number' ? data.progress : undefined);
     }
     const retryAfter = Number(response.headers.get('retry-after'));
     await abortableDelay(Math.min(60000, Math.max(5000, Number.isFinite(retryAfter) ? retryAfter * 1000 : 5000)), signal);

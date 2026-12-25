@@ -107,7 +107,9 @@ test('Video roles and inputs cannot be mixed with text/image modes', () => {
   assert.throws(() => buildRequest(input('grok-imagine-video-1.5', { files: [image()] })), ValidationError);
   assert.throws(() => buildRequest(input('grok-imagine-video-1.5', { mode: 'image', referenceVoices: ['eve'], files: [image()] })), ValidationError);
   assert.throws(() => buildRequest(input('grok-imagine-video', { mode: 'reference', files: [image('last')] })), ValidationError);
-  assert.throws(() => buildRequest(input('grok-imagine-video-1.5', { mode: 'reference', files: Array.from({length: 8}, () => image()) })), ValidationError);
+  assert.throws(() => buildRequest(input('grok-imagine-video-1.5', { mode: 'reference', files: Array.from({length: 15}, () => image()) })), ValidationError);
+  const built = buildRequest(input('grok-imagine-video-1.5', { mode: 'reference', files: [...Array.from({ length: 14 }, () => image()), image('first'), image('last')] }));
+  assert.equal(built.body.reference_images.length, 14); assert.ok(built.body.image && built.body.last_frame);
 });
 test('Image-to-video preserves the input ratio by default and allows 1080p', () => {
   const built = buildRequest(input('grok-imagine-video-1.5', { mode: 'image', files: [image()], parameters: { resolution: '1080p' } }));
@@ -386,11 +388,12 @@ test('Older image models reject new 2.0-only aspect ratios and more than 3 sourc
   }
   assert.doesNotThrow(() => buildRequest(input('grok-imagine-image-2.0', { parameters: { aspect_ratio: '21:9' }, files: [image(), image(), image(), image(), image()] })));
 });
-test('Chat image input enforces JPEG/PNG and 20 MiB, detail is transmitted', () => {
-  assert.throws(() => buildRequest(input('grok-4.7', { files: [{ ...image(), mime: 'image/webp', url: 'data:image/webp;base64,aGVsbG8=' }] })), ValidationError);
+test('Chat image input accepts JPEG, PNG and WebP up to 25 MiB, detail is transmitted', () => {
+  assert.doesNotThrow(() => buildRequest(input('grok-4.7', { files: [{ ...image(), mime: 'image/webp', url: 'data:image/webp;base64,aGVsbG8=' }] })));
+  assert.throws(() => buildRequest(input('grok-4.7', { files: [{ ...image(), mime: 'image/gif', url: 'data:image/gif;base64,aGVsbG8=' }] })), ValidationError);
   const built = buildRequest(input('grok-4.7', { files: [image()], parameters: { image_detail: 'high' } }));
   assert.equal(built.body.input[0].content[1].detail, 'high');
-  const bytes = Buffer.alloc(20 * 1024 * 1024 + 1);
+  const bytes = Buffer.alloc(25 * 1024 * 1024 + 1);
   assert.throws(() => buildRequest(input('grok-4.7', { files: [{ ...image(), url: `data:image/png;base64,${bytes.toString('base64')}` }] })), ValidationError);
 });
 
@@ -428,10 +431,10 @@ test('Every model has a translated summary and a sourced API date or explicit un
   for (const model of xaiModels) {
     const info = modelInfo[model.id];
     assert.ok(messages[info.summary], model.id);
-    assert.ok(/^https:\/\/(docs\.)?x\.ai\//.test(info.source), model.id);
+    assert.ok(/^https:\/\/(x\.ai|docs\.grok\.com)\//.test(info.source), model.id);
     if (info.released) {
       assert.match(info.released, /^2026-\d{2}-\d{2}$/);
-      assert.ok(info.released <= '2026-11-17');
+      assert.ok(info.released <= '2026-12-25');
       for (const [locale] of languages) assert.ok(formatReleaseDate(info.released, locale));
     } else assert.equal(model.id, 'grok-4.3');
   }
@@ -440,7 +443,6 @@ test('Every model has a translated summary and a sourced API date or explicit un
     process.env.TZ = 'America/Los_Angeles';
     assert.equal(formatReleaseDate('2026-03-10', 'en'), 'Mar 10, 2026');
   } finally { if (previousTZ === undefined) delete process.env.TZ; else process.env.TZ = previousTZ; }
-  assert.equal(modelInfo['grok-build-0.1'].earlyAccess, true);
 });
 test('Session connection returns only an opaque HttpOnly SameSite cookie and logout revokes it', async () => {
   const sessionRoute = compiled('app/api/session/route.js');
@@ -683,18 +685,20 @@ test('Image download validates stream size even without Content-Length', async (
   const body = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(10)); controller.enqueue(new Uint8Array(10)); controller.close(); } });
   await assert.rejects(readMediaBytes(new Response(body), 15, new AbortController().signal), /лимит/);
 });
-test('Image client creates local files without remote fetch and revokes partial results on failure', async () => {
-  const { localizeImages } = compiled('lib/client.js');
-  const source = `data:image/png;base64,${png.toString('base64')}`;
-  global.fetch = realFetch;
-  const result = await localizeImages({ type: 'image', content: source, urls: [source, source], sourceUrl: imageAsset }, new AbortController().signal);
-  assert.equal(result.sourceUrl, imageAsset); assert.equal(result.urls.length, 2);
-  for (const url of result.urls) { assert.match(url, /^blob:/); assert.deepEqual(Buffer.from(await (await realFetch(url)).arrayBuffer()), png); URL.revokeObjectURL(url); }
-  await assert.rejects(localizeImages({ type: 'image', content: imageAsset }, new AbortController().signal), /Сервер/);
-  const originalRevoke = URL.revokeObjectURL; let revoked = 0;
-  URL.revokeObjectURL = url => { revoked++; originalRevoke(url); };
-  try { await assert.rejects(localizeImages({ type: 'image', content: source, urls: [source, imageAsset] }, new AbortController().signal)); assert.equal(revoked, 1); }
-  finally { URL.revokeObjectURL = originalRevoke; }
+test('Client turns received media into local files without fetch, which the CSP blocks for data: and blob:', async () => {
+  const { localizeMedia, dataUrlBlob } = compiled('lib/client.js');
+  const source = `data:image/png;base64,${png.toString('base64')}`, signal = new AbortController().signal;
+  global.fetch = async () => { throw new Error('fetch must not be used'); };
+  const result = await localizeMedia({ type: 'image', content: source, urls: [source, source], sourceUrl: imageAsset }, signal);
+  assert.equal(result.sourceUrl, imageAsset); assert.equal(result.urls.length, 2); assert.equal(result.blobs[0].type, 'image/png');
+  for (const [index, url] of result.urls.entries()) { assert.match(url, /^blob:/); assert.deepEqual(Buffer.from(await result.blobs[index].arrayBuffer()), png); URL.revokeObjectURL(url); }
+  const audioResult = await localizeMedia({ type: 'audio', content: 'data:audio/wav;base64,AQID', mime: 'audio/wav' }, signal);
+  assert.match(audioResult.content, /^blob:/); assert.equal(audioResult.blobs[0].size, 3); URL.revokeObjectURL(audioResult.content);
+  const answer = await localizeMedia({ type: 'text', content: 'Hi', urls: [source] }, signal);
+  assert.equal(answer.content, 'Hi'); assert.match(answer.urls[0], /^blob:/); URL.revokeObjectURL(answer.urls[0]);
+  await assert.rejects(localizeMedia({ type: 'image', content: imageAsset }, signal), /Сервер/);
+  await assert.rejects(localizeMedia({ type: 'image', content: source, urls: [source, imageAsset] }, signal), /Сервер/);
+  assert.throws(() => dataUrlBlob('data:text/html,<b>'), /base64/);
 });
 for (const model of xaiModels.filter(m => !m.outputModalities.includes('IMAGE') && !m.outputModalities.includes('VIDEO'))) {
   test(`${model.id}: output bytes or text are preserved through the response pipeline`, async () => {
@@ -744,4 +748,131 @@ test('Cost estimation, formatting and actual USD tick extraction match xAI prici
   assert.equal(formatUsd(0.015), '$0.015');
   assert.equal(formatUsd(0.000015), '<$0.0001');
   assert.equal(formatUsd(0), '$0.00');
+});
+
+// --- Text conversations, streaming and API limits documented in December 2026 ---
+const sse = (events, size = 7) => {
+  const bytes = Buffer.from(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
+  let offset = 0;
+  return new Response(new ReadableStream({ pull(controller) { if (offset >= bytes.length) controller.close(); else { controller.enqueue(bytes.subarray(offset, offset + size)); offset += size; } } }), { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+};
+const answer = (text, extra = {}) => ({ type: 'response.completed', response: { status: 'completed', output: [{ type: 'reasoning', summary: [{ type: 'summary_text', text: 'Думаю' }] }, { type: 'message', content: [{ type: 'output_text', text }] }], usage: { cost_in_usd_ticks: 5 }, ...extra } });
+const chat = (extra = {}) => request({ ...input('grok-4.7'), stream: true, ...extra });
+
+test('Retired models are absent and unsupported multi-agent options are never offered or sent', () => {
+  for (const id of ['grok-build-0.1', 'grok-voice-2.0', 'grok-imagine-image-quality']) { assert.ok(!xaiModels.some(m => m.id === id)); assert.throws(() => buildRequest(input(id)), ValidationError); }
+  const multi = xaiModels.find(m => m.id === 'grok-4.20-multi-agent-0309'), keys = getOptions(multi).map(option => option.key);
+  for (const key of ['guideline_nsfw', 'guideline_violence', 'guideline_profanity', 'image_generation']) { assert.ok(!keys.includes(key)); assert.throws(() => buildRequest(input(multi.id, { parameters: { [key]: true } })), ValidationError); }
+  assert.deepEqual(buildRequest(input(multi.id)).body.reasoning, { effort: 'low' });
+});
+test('Server-side tools are sent with their Responses API names', () => {
+  const { body } = buildRequest(input('grok-4.7', { parameters: { web_search: true, x_search: true, code_execution: true, image_generation: true } }));
+  assert.deepEqual(body.tools, [{ type: 'web_search' }, { type: 'x_search' }, { type: 'code_interpreter' }, { type: 'image_generation' }]);
+});
+test('Conversation history keeps order and carries earlier created images into the next user message', () => {
+  const history = [{ role: 'user', text: 'Нарисуй' }, { role: 'assistant', text: 'Готово', files: [image()] }, { role: 'user', text: 'Ещё', files: [image()] }, { role: 'assistant', text: ' ', files: [image()] }];
+  const messages = buildRequest(input('grok-4.7', { prompt: 'Ночь', history })).body.input;
+  assert.deepEqual(messages.map(m => m.role), ['user', 'assistant', 'user', 'user']);
+  assert.equal(messages[1].content, 'Готово');
+  assert.deepEqual(messages[2].content.map(part => part.type), ['input_text', 'input_image', 'input_image']);
+  assert.deepEqual(messages[3].content.map(part => part.type), ['input_text', 'input_image']);
+  for (const bad of ['x', [{ role: 'system', text: 'x' }], [{ role: 'user' }], [{ role: 'user', text: 'x', files: [{ ...image(), url: 'https://evil.test/a.png' }] }], Array.from({ length: 201 }, () => ({ role: 'user', text: 'x' }))]) assert.throws(() => buildRequest(input('grok-4.7', { history: bad })), ValidationError);
+  assert.throws(() => buildRequest(input('grok-imagine-image-2.0', { history: [{ role: 'user', text: 'x' }] })), ValidationError);
+  const large = { ...image(), url: `data:image/png;base64,${Buffer.alloc(20 * 1024 * 1024).toString('base64')}` };
+  assert.throws(() => buildRequest(input('grok-4.7', { files: [large], history: [{ role: 'user', text: 'x', files: [large, large] }] })), /50 МБ/);
+});
+test('Transcription follows the current defaults, languages and redaction groups', async () => {
+  const model = xaiModels.find(m => m.kind === 'stt');
+  assert.equal(normalizeParameters(model, {}, 'text').vad_threshold, 0);
+  const body = parameters => buildRequest(input(model.id, { prompt: '', files: [audio], parameters })).body;
+  for (const language of ['uk', 'zh', 'yue', 'pt-PT']) assert.equal(body({ language }).language, language);
+  assert.throws(() => body({ format: true, language: 'uk' }), ValidationError);
+  assert.deepEqual(body({}).redact, []); assert.deepEqual(body({ redact: 'all' }).redact, ['pii', 'pci', 'phi']);
+  for (const [name, valid] of [['a.mkv', true], ['a.mov', true], ['a.amr', false]]) (valid ? assert.doesNotThrow : assert.throws)(() => buildRequest(input(model.id, { prompt: '', files: [{ ...audio, name }] })));
+  let sent;
+  global.fetch = async (_, init) => { sent = init.body; return fixture({ text: 'ok' }); };
+  await POST(request(input(model.id, { prompt: '', files: [audio], parameters: { redact: 'all' } })));
+  assert.deepEqual(sent.getAll('redact'), ['pii', 'pci', 'phi']); assert.equal([...sent.keys()].at(-1), 'file');
+});
+test('Streamed answers arrive as events split across chunks and end with the full result', async () => {
+  const { readChatStream } = compiled('lib/client.js');
+  let sent;
+  global.fetch = async (_, init) => { sent = JSON.parse(init.body); return sse([{ type: 'response.created' }, { type: 'response.reasoning_summary_text.delta', delta: 'Думаю' }, { type: 'response.output_item.added', item: { type: 'web_search_call' } }, { type: 'response.output_text.delta', delta: 'При' }, { type: 'response.output_text.delta', delta: 'вет 🎵' }, answer('Привет 🎵')]); };
+  const response = await POST(chat());
+  assert.equal(sent.stream, true); assert.match(response.headers.get('content-type'), /x-ndjson/); assert.match(response.headers.get('cache-control'), /no-transform/);
+  assert.equal(getSession(sessionRequest).active, 1);
+  const events = [], result = await readChatStream(response, event => events.push(event));
+  assert.deepEqual(events, [{ type: 'reasoning', delta: 'Думаю' }, { type: 'tool', name: 'web_search_call' }, { type: 'text', delta: 'При' }, { type: 'text', delta: 'вет 🎵' }]);
+  assert.equal(result.content, 'Привет 🎵'); assert.equal(result.reasoning, 'Думаю'); assert.equal(result.metadata.usage.cost_in_usd_ticks, 5);
+  assert.equal(getSession(sessionRequest).active, 0);
+});
+test('Broken, failed and incomplete streams surface once and always free the request slot', async () => {
+  const { readChatStream } = compiled('lib/client.js');
+  const run = async events => { global.fetch = async () => sse(events); return readChatStream(await POST(chat()), () => {}); };
+  await assert.rejects(run([{ type: 'response.output_text.delta', delta: 'Нач' }]), /прервано/);
+  await assert.rejects(run([{ type: 'response.failed', response: { error: { message: 'Engine down' } } }]), /Engine down/);
+  await assert.rejects(run([{ type: 'error', message: 'Bad event' }]), /Bad event/);
+  const cut = await run([{ ...answer('Часть', { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } }), type: 'response.incomplete' }]);
+  assert.equal(cut.metadata.status, 'incomplete');
+  assert.equal(getSession(sessionRequest).active, 0);
+  global.fetch = async () => new Response(JSON.stringify({ error: 'Slow down' }), { status: 429, headers: { 'retry-after': '3' } });
+  const limited = await POST(chat());
+  assert.equal(limited.status, 429); await assert.rejects(readChatStream(limited, () => {}), /Slow down/);
+  global.fetch = async () => fixture({ output_text: 'Без потока' });
+  assert.equal((await readChatStream(await POST(chat()), () => {})).content, 'Без потока');
+});
+test('Leaving a streamed answer aborts the paid upstream request and frees the slot', async () => {
+  let signal;
+  global.fetch = async (_, init) => { signal = init.signal; return new Response(new ReadableStream({ start(c) { c.enqueue(Buffer.from('data: {"type":"response.output_text.delta","delta":"a"}\n\n')); } }), { headers: { 'Content-Type': 'text/event-stream' } }); };
+  const reader = (await POST(chat())).body.getReader();
+  await reader.read(); assert.equal(signal.aborted, false);
+  await reader.cancel();
+  assert.equal(signal.aborted, true); assert.equal(getSession(sessionRequest).active, 0);
+});
+test('Streamed events redact the session key', async () => {
+  global.fetch = async () => sse([{ type: 'response.output_text.delta', delta: 'key xai-test_secret_123456789' }, answer('key xai-test_secret_123456789')]);
+  assert.doesNotMatch(await (await POST(chat())).text(), /test_secret/);
+});
+test('Images created inside a chat are returned with the detected type', () => {
+  const call = result => ({ output: [{ type: 'image_generation_call', result }] });
+  const png64 = png.toString('base64');
+  assert.deepEqual(normalizeResponse('chat', call(png64)).urls, [`data:image/png;base64,${png64}`]);
+  assert.throws(() => normalizeResponse('chat', call(Buffer.from('<svg>').toString('base64'))), /пустой/);
+});
+test('Video progress reaches the client while a job is pending', async () => {
+  const { pollVideo } = compiled('lib/client.js');
+  getSession(sessionRequest).jobs.add('job-progress');
+  global.fetch = async () => new Response(JSON.stringify({ status: 'pending', progress: 45 }), { status: 202 });
+  const pending = await GET(new NextRequest('http://localhost/api/grok?request_id=job-progress', { headers: securityHeaders }));
+  assert.equal((await pending.json()).progress, 45);
+  const abort = new AbortController(), seen = [];
+  global.fetch = async () => fixture({ status: 'pending', progress: 45 });
+  await assert.rejects(pollVideo('job-progress', abort.signal, (_, progress) => { seen.push(progress); abort.abort(); }));
+  assert.deepEqual(seen, [45]);
+});
+test('Every message the app can show exists in Russian and English', () => {
+  const { localizeError } = compiled('lib/errors.js');
+  const { readFileSync } = require('node:fs');
+  const files = ['lib/requests', 'lib/client', 'lib/responses', 'lib/stream', 'lib/images', 'lib/media', 'lib/video', 'lib/realtime', 'app/api/grok/route', 'app/api/session/route', 'lib/security'];
+  let checked = 0;
+  for (const file of files) {
+    const source = readFileSync(path.join(__dirname, `../src/${file}.ts`), 'utf8');
+    for (const [, single, template] of source.matchAll(/(?:Error\((?:\d+, )?|assert\([^\n]*?, |fail\(new Error\()(?:'([^']+)'|`([^`]+)`)\)/g)) {
+      const message = (single ?? template).replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, '7');
+      if (/APP_ORIGIN|HTTPS|origin|Cross-site|verification failed|content type|body is missing/.test(message)) continue;
+      const other = localizeError(/[а-яё]/i.test(message) ? 'en' : 'ru', message);
+      assert.notEqual(other, message, `${file}: no translation for "${message}"`); checked++;
+    }
+  }
+  assert.ok(checked > 60, `only ${checked} messages were found`);
+  assert.equal(localizeError('de', 'Максимум вложений для этого режима: 14.'), 'Attachments allowed in this mode: 14.');
+  assert.equal(localizeError('ru', 'Session expired. Connect your xAI key again.'), 'Сессия истекла. Подключите ключ xAI снова.');
+  assert.equal(localizeError('ru', 'Upstream says no'), 'Upstream says no');
+});
+test('Cost estimates include the conversation, long-context rate and redaction', () => {
+  const { estimateCost } = compiled('lib/pricing.js');
+  const text = xaiModels.find(m => m.id === 'grok-4.7'), stt = xaiModels.find(m => m.kind === 'stt');
+  assert.ok(Math.abs(estimateCost(text, 'a'.repeat(400), {}, [], 'text', 3600).minUsd - 0.002) < 1e-9);
+  assert.ok(Math.abs(estimateCost(text, 'a'.repeat(800000), {}, []).minUsd - 0.8) < 1e-9);
+  assert.ok(Math.abs(estimateCost(stt, '', { redact: 'pii' }, []).minUsd - 0.15) < 1e-9);
 });

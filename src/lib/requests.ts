@@ -1,7 +1,10 @@
 import { xaiModels, modelKind, type AIModel } from './models';
-import { getOptions, videoModes, type Attachment, type Parameters, type VideoMode } from './options';
+import { attachmentLimit, getOptions, MAX_IMAGE_REFERENCES, videoModes, type Attachment, type Parameters, type VideoMode } from './options';
 
 export class ValidationError extends Error {}
+// Earlier turns of a text conversation. The app sends them itself because requests use store: false.
+export interface HistoryTurn { role: 'user' | 'assistant'; text: string; files?: Attachment[] }
+export const MAX_HISTORY_TURNS = 200;
 export interface GenerateInput {
   model: string;
   prompt: string;
@@ -9,6 +12,7 @@ export interface GenerateInput {
   files: Attachment[];
   mode: VideoMode;
   referenceVoices: string[];
+  history: HistoryTurn[];
 }
 export interface BuiltRequest { model: AIModel; endpoint: string; body: Record<string, unknown>; input: GenerateInput }
 function assert(condition: unknown, message: string): asserts condition {
@@ -17,19 +21,31 @@ function assert(condition: unknown, message: string): asserts condition {
 const imageMimes = ['image/jpeg', 'image/png', 'image/webp'];
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
-const sttExtensions = /\.(mp3|wav|flac|ogg|opus|m4a|mp4|aac|webm|aiff|aif|amr|caf|pcm|raw|mulaw|alaw)$/i;
+const sttExtensions = /\.(mp3|wav|flac|ogg|opus|m4a|mp4|aac|webm|mkv|avi|mov|pcm|raw|mulaw|alaw)$/i;
 
 export function validateAttachment(file: Attachment, kind: ReturnType<typeof modelKind>, mode: VideoMode) {
   assert(file && typeof file.url === 'string' && typeof file.name === 'string' && typeof file.mime === 'string', 'Некорректное вложение.');
   const image = kind === 'chat' || kind === 'image' || (kind === 'video' && !['edit', 'extend'].includes(mode));
-  if (image) assert((kind === 'chat' ? ['image/jpeg', 'image/png'] : imageMimes).includes(file.mime), kind === 'chat' ? 'Текстовые модели принимают изображения JPEG или PNG.' : 'Поддерживаются изображения JPEG, PNG, WebP.');
+  if (image) assert(imageMimes.includes(file.mime), 'Поддерживаются изображения JPEG, PNG, WebP.');
   if (kind === 'video' && !image) assert(file.mime === 'video/mp4' && /\.mp4$/i.test(file.name), 'Для обработки видео требуется MP4.');
   if (kind === 'stt') assert(sttExtensions.test(file.name), 'Неподдерживаемый аудиоформат.');
   if (kind === 'realtime') assert(file.mime.startsWith('audio/') || file.mime === 'video/webm', 'Для голосовой модели требуется аудиофайл.');
   const data = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/.exec(file.url);
   assert(data && data[1] === file.mime && data[2].length > 0 && data[2].length % 4 === 0, 'Требуется корректный base64 data URI файла.');
   const bytes = data[2].length * 3 / 4 - (data[2].endsWith('==') ? 2 : data[2].endsWith('=') ? 1 : 0);
-  assert(bytes <= (kind === 'chat' ? 20 * 1024 * 1024 : MAX_FILE_BYTES), kind === 'chat' ? 'Изображение для текстовой модели превышает 20 МиБ.' : 'Размер файла превышает 25 МБ.');
+  assert(bytes <= MAX_FILE_BYTES, 'Размер файла превышает 25 МБ.');
+}
+
+function readHistory(value: unknown, kind: ReturnType<typeof modelKind>): HistoryTurn[] {
+  if (value === undefined) return [];
+  assert(Array.isArray(value) && value.length <= MAX_HISTORY_TURNS, 'Некорректная история диалога.');
+  assert(!value.length || kind === 'chat', 'История диалога доступна только текстовым моделям.');
+  return value.map(item => {
+    assert(item && typeof item === 'object' && ['user', 'assistant'].includes(item.role) && typeof item.text === 'string' && (item.files === undefined || Array.isArray(item.files)), 'Некорректная история диалога.');
+    const files = (item.files ?? []) as Attachment[];
+    files.forEach(file => validateAttachment(file, 'chat', 'text'));
+    return { role: item.role, text: item.text, files };
+  });
 }
 
 export function buildRequest(raw: unknown): BuiltRequest {
@@ -44,10 +60,11 @@ export function buildRequest(raw: unknown): BuiltRequest {
   if (kind === 'video') assert(videoModes(model).includes(mode), 'Режим не поддерживается этой видеомоделью.');
   const files = (value.files ?? []) as Attachment[];
   assert(Array.isArray(files), 'files должен быть массивом.');
-  const limit = kind === 'video' ? mode === 'reference' ? model.id === 'grok-imagine-video-1.5' ? 14 : 7 : mode === 'text' ? 0 : 1 : model.maxAttachments ?? 50;
+  const history = readHistory(value.history, kind);
+  const limit = attachmentLimit(model, mode);
   assert(files.length <= limit, `Максимум вложений для этого режима: ${limit}.`);
   files.forEach(file => validateAttachment(file, kind, mode));
-  assert(files.reduce((sum, file) => sum + file.url.length * 3 / 4, 0) <= MAX_TOTAL_BYTES, 'Общий размер вложений превышает 50 МБ.');
+  assert([...files, ...history.flatMap(turn => turn.files ?? [])].reduce((sum, file) => sum + file.url.length * 3 / 4, 0) <= MAX_TOTAL_BYTES, 'Общий размер вложений превышает 50 МБ.');
   const supplied = (value.parameters ?? {}) as Parameters;
   assert(supplied && typeof supplied === 'object' && !Array.isArray(supplied), 'parameters должен быть объектом.');
   if (kind === 'stt' && supplied.format === true) assert(typeof supplied.language === 'string' && supplied.language.trim(), 'Для форматирования транскрипции выберите язык.');
@@ -69,14 +86,23 @@ export function buildRequest(raw: unknown): BuiltRequest {
   assert(Array.isArray(referenceVoices) && referenceVoices.length <= 3 && referenceVoices.every(v => typeof v === 'string' && /^[a-z0-9_-]{1,100}$/i.test(v)), 'Допускается до трёх voice_id.');
   assert(referenceVoices.length === 0 || (kind === 'video' && model.id === 'grok-imagine-video-1.5' && mode === 'reference' && p.generate_audio !== false), 'Голоса доступны в режиме референсов Video 1.5 со звуком.');
   if (p.custom_voice_id) assert(typeof p.custom_voice_id === 'string' && /^[a-z0-9_-]{1,100}$/i.test(p.custom_voice_id), 'Некорректный custom voice_id.');
-  const input: GenerateInput = { model: model.id, prompt, parameters: p, files, mode, referenceVoices };
+  const input: GenerateInput = { model: model.id, prompt, parameters: p, files, mode, referenceVoices, history };
   const body: Record<string, unknown> = { model: model.id };
   let endpoint = '/responses';
 
   if (kind === 'chat') {
     assert(prompt.trim() || files.length, 'Введите текст или приложите изображение.');
     const instructions = [p.instructions, p.response_format === 'json_object' ? 'Return the answer as a valid JSON object.' : ''].filter(Boolean).join('\n');
-    body.input = [{ role: 'user', content: [ ...(prompt ? [{ type: 'input_text', text: prompt }] : []), ...files.map(f => ({ type: 'input_image', image_url: f.url, detail: p.image_detail }))] }];
+    const images = (items: Attachment[] = []) => items.map(f => ({ type: 'input_image', image_url: f.url, detail: p.image_detail }));
+    const userTurn = (text: string, items: Attachment[], created: Attachment[]) => ({ role: 'user', content: [...(text ? [{ type: 'input_text', text }] : []), ...images([...created, ...items])] });
+    // Assistant messages carry text only, so images made earlier travel with the next user message to stay editable.
+    let created: Attachment[] = [];
+    const messages: unknown[] = [];
+    for (const turn of history) {
+      if (turn.role === 'user') { messages.push(userTurn(turn.text, turn.files ?? [], created)); created = []; }
+      else { if (turn.text.trim()) messages.push({ role: 'assistant', content: turn.text }); created.push(...turn.files ?? []); }
+    }
+    body.input = [...messages, userTurn(prompt, files, created)];
     if (instructions) body.instructions = instructions;
     if (p.sampling === 'temperature') body.temperature = p.temperature;
     if (p.sampling === 'top_p') body.top_p = p.top_p;
@@ -92,7 +118,7 @@ export function buildRequest(raw: unknown): BuiltRequest {
       assert(format.strict === undefined || typeof format.strict === 'boolean', 'strict должен быть boolean.');
       body.text = { format: { type: 'json_schema', name: format.name, schema: format.schema, ...(format.strict === undefined ? {} : { strict: format.strict }) } };
     }
-    body.tools = [ ...(p.web_search ? [{ type: 'web_search' }] : []), ...(p.x_search ? [{ type: 'x_search' }] : [])];
+    body.tools = [ ...(p.web_search ? [{ type: 'web_search' }] : []), ...(p.x_search ? [{ type: 'x_search' }] : []), ...(p.code_execution ? [{ type: 'code_interpreter' }] : []), ...(p.image_generation ? [{ type: 'image_generation' }] : [])];
     const guidelines = [
       ...(p.guideline_nsfw ? [{ type: 'policy', category: 'nsfw', behavior: 'decline' }] : []),
       ...(p.guideline_violence ? [{ type: 'policy', category: 'violence', behavior: 'decline' }] : []),
@@ -114,7 +140,7 @@ export function buildRequest(raw: unknown): BuiltRequest {
     if (mode !== 'edit') body.duration = p.duration;
     if (!['edit', 'extend'].includes(mode)) {
       body.resolution = p.resolution;
-      if (mode !== 'image' && p.aspect_ratio) body.aspect_ratio = p.aspect_ratio;
+      if (p.aspect_ratio) body.aspect_ratio = p.aspect_ratio;
     }
     if (p.generate_audio !== undefined) body.generate_audio = p.generate_audio;
     if (mode === 'image') {
@@ -128,7 +154,7 @@ export function buildRequest(raw: unknown): BuiltRequest {
       const keys = files.filter(f => f.role === 'keyframe');
       const references = files.filter(f => f.role === 'reference');
       assert(first.length + last.length + keys.length + references.length === files.length, 'Укажите роль каждого изображения.');
-      assert(first.length <= 1 && last.length <= 1 && keys.length <= 4 && references.length <= 7, 'Лимиты: один первый/последний кадр, четыре ключевых, семь референсов.');
+      assert(first.length <= 1 && last.length <= 1 && keys.length <= 4 && references.length <= (model.id === 'grok-imagine-video-1.5' ? MAX_IMAGE_REFERENCES : 7), 'Лимиты: один первый/последний кадр, четыре ключевых, 14 референсов.');
       if (model.id === 'grok-imagine-video') {
         assert(!first.length && !last.length && !keys.length, 'Закреплённые кадры поддерживает только Video 1.5.');
         assert(prompt.trim(), 'Классическая модель требует текст для референсов.');
@@ -182,7 +208,7 @@ export function buildRequest(raw: unknown): BuiltRequest {
     const terms = String(p.keyterms).split('\n').map(s => s.trim()).filter(Boolean);
     assert(terms.length <= 100 && terms.every(t => t.length <= 50), 'Не более 100 ключевых слов, до 50 символов каждое.');
     endpoint = '/stt';
-    Object.assign(body, p, { keyterms: terms });
+    Object.assign(body, p, { keyterms: terms, redact: p.redact === 'all' ? ['pii', 'pci', 'phi'] : p.redact ? [p.redact] : [] });
   } else {
     assert(prompt.trim() || files.length, 'Введите текст или приложите аудио.');
     endpoint = '/realtime/client_secrets';

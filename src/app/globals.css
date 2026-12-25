@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
 
 :root {
   color-scheme: light;
@@ -39,26 +40,29 @@ button:disabled, select:disabled { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
 select, input, textarea { color-scheme: inherit; }
 ::placeholder { color: var(--subtle); opacity: 1; }
-.prose { --tw-prose-body: var(--ink-2); --tw-prose-headings: var(--ink); --tw-prose-links: var(--blue); --tw-prose-code: var(--ink); --tw-prose-bold: var(--ink); --tw-prose-quotes: var(--ink-2); --tw-prose-counters: var(--muted); --tw-prose-bullets: var(--muted); --tw-prose-th-borders: var(--border); --tw-prose-td-borders: var(--border); }
+.prose { --tw-prose-body: var(--ink-2); --tw-prose-headings: var(--ink); --tw-prose-links: var(--blue); --tw-prose-code: var(--ink); --tw-prose-bold: var(--ink); --tw-prose-quotes: var(--ink-2); --tw-prose-counters: var(--muted); --tw-prose-bullets: var(--muted); --tw-prose-th-borders: var(--border); --tw-prose-td-borders: var(--border); --tw-prose-pre-bg: var(--canvas); --tw-prose-pre-code: var(--ink); --tw-prose-hr: var(--border); --tw-prose-quote-borders: var(--border); }
+.prose > :first-child { margin-top: 0; }
+.prose > :last-child { margin-bottom: 0; }
 [dir="rtl"] .text-left { text-align: right; }
 [dir="rtl"] .border-r { border-right: 0; border-left-width: 1px; }
-[dir="rtl"] .ml-auto { margin-left: 0; margin-right: auto; }
-[dir="rtl"] .ml-3 { margin-left: 0; margin-right: .75rem; }
-[dir="rtl"] .ml-16 { margin-left: 0; margin-right: 4rem; }
+.option-grid { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+.prompt-field { field-sizing: content; }
+/* The caret shows focus in the text itself; the composer's edge marks the active area. */
+.prompt-field:focus-visible { outline: none; }
+.composer:focus-within { border-top-color: var(--blue); }
+.composer { max-height: 62%; display: flex; flex-direction: column; }
+.composer > div { width: 100%; min-height: 0; }
 @media (max-width: 639px) {
   .workspace-row { flex-direction: column; }
-  .model-sidebar { width: 100%; height: clamp(5rem, 22dvh, 11rem); border-left: 0; border-right: 0; border-bottom: 1px solid var(--border); }
-  .model-sidebar > div:last-child { display: none; }
-  .model-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .model-sidebar button { padding: .5rem; gap: .4rem; }
+  .model-sidebar { width: 100%; height: auto; border-left: 0; border-right: 0; border-bottom: 1px solid var(--border); }
+  /* Smaller text makes iOS zoom into a focused field. */
+  input, select, textarea { font-size: 16px !important; }
 }
-@media (max-width: 639px) and (max-height: 480px) {
-  header .site-brand { display: none; }
-  .model-sidebar { height: auto; }
-  .model-sidebar .model-navigation { display: none; }
-  .model-sidebar .compact-model-picker { display: block; }
-}
-@media (min-width: 480px) and (max-width: 639px) and (max-height: 480px) {
-  .header-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* Landscape phones: scroll the whole workspace instead of squeezing two panes. */
+@media (max-height: 480px) {
+  .site-brand p { display: none; }
+  .chat-workspace { overflow-y: auto; }
+  .turn-feed { flex: none; overflow: visible; }
+  .composer { max-height: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation-duration: .01ms !important; } }

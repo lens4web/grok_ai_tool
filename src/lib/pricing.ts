@@ -20,6 +20,7 @@ export function estimateCost(
   parameters: Parameters,
   files: Attachment[],
   mode: VideoMode = 'text',
+  historyChars = 0,
 ): CostEstimate {
   const kind = modelKind(model);
 
@@ -78,7 +79,8 @@ export function estimateCost(
   }
 
   if (kind === 'stt') {
-    return { minUsd: 0.10, maxUsd: 0.10, exact: false, unit: 'hour' };
+    const perHour = parameters.redact ? 0.15 : 0.10;
+    return { minUsd: perHour, maxUsd: perHour, exact: false, unit: 'hour' };
   }
 
   if (kind === 'realtime') {
@@ -86,9 +88,10 @@ export function estimateCost(
   }
 
   // Chat / reasoning models: estimate input token cost (~4 chars/token) as baseline; output/reasoning/search add at runtime.
-  const textChars = prompt.length + String(parameters.instructions ?? '').length;
+  const textChars = historyChars + prompt.length + String(parameters.instructions ?? '').length;
   const estInputTokens = textChars > 0 ? Math.max(1, Math.ceil(textChars / 4)) : 0;
-  const promptRate = model.pricing?.prompt ?? 2.0;
+  // Requests reaching 200k prompt tokens are billed at twice the rate for every token.
+  const promptRate = (model.pricing?.prompt ?? 2.0) * (estInputTokens >= 200_000 ? 2 : 1);
   const minUsd = (estInputTokens / 1_000_000) * promptRate;
   return { minUsd, maxUsd: minUsd, exact: false };
 }

@@ -1,4 +1,4 @@
-import { type AIModel, modelKind } from './models';
+import { type AIModel, modelKind, MULTI_AGENT_MODEL } from './models';
 
 export type Parameters = Record<string, string | number | boolean>;
 export type VideoMode = 'text' | 'image' | 'reference' | 'edit' | 'extend';
@@ -25,7 +25,10 @@ export const sampleRates = [8000, 16000, 22050, 24000, 44100, 48000];
 export const imageRatios = ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '2:1', '1:2', '19.5:9', '9:19.5', '20:9', '9:20', '21:9', '5:2'];
 export const videoRatios = ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9', '5:2'];
 export const ttsLanguages = ['auto', 'ru', 'en', 'ar-EG', 'ar-SA', 'ar-AE', 'bn', 'zh', 'fr', 'de', 'hi', 'id', 'it', 'ja', 'ko', 'pt-BR', 'pt-PT', 'es-MX', 'es-ES', 'tr', 'vi'];
-const sttLanguages = ['', 'ru', 'en', 'ar', 'cs', 'da', 'nl', 'fil', 'fr', 'de', 'hi', 'id', 'it', 'ja', 'ko', 'mk', 'ms', 'fa', 'pl', 'pt', 'ro', 'es', 'sv', 'th', 'tr', 'vi'];
+// The language is optional: the model detects it and follows switches inside a recording.
+export const sttLanguages = ['', 'ru', 'en', 'ar', 'ar-AE', 'ar-SA', 'bg', 'bs', 'ca', 'cs', 'da', 'de', 'el', 'es', 'es-ES', 'fa', 'fi', 'fil', 'fr', 'hi', 'hr', 'hu', 'id', 'it', 'ja', 'ko', 'mk', 'ms', 'nb', 'nl', 'pl', 'pt', 'pt-PT', 'ro', 'sk', 'sv', 'th', 'tr', 'uk', 'ur', 'vi', 'yue', 'zh'];
+// format=true has no effect in other languages.
+export const sttFormatLanguages = ['ru', 'en', 'ar', 'ar-AE', 'ar-SA', 'de', 'es', 'es-ES', 'fr', 'ja', 'pt', 'pt-PT', 'sv', 'vi', 'zh'];
 const select = (key: string, label: string, values: Option['values'], value: string | number): Option => ({ key, label, type: 'select', values, default: value });
 const number = (key: string, label: string, min: number, max: number, value: number, step = 1): Option => ({ key, label, type: 'number', min, max, default: value, step });
 const bool = (key: string, label: string, value = false): Option => ({ key, label, type: 'boolean', default: value });
@@ -37,20 +40,32 @@ export function videoModes(model: AIModel): VideoMode[] {
   return ['text', 'image', 'reference', 'edit', 'extend'];
 }
 
+export const MAX_IMAGE_REFERENCES = 14;
+export function attachmentLimit(model: AIModel, mode: VideoMode): number {
+  if (modelKind(model) !== 'video') return model.maxAttachments ?? 50;
+  if (mode === 'reference') return model.id === 'grok-imagine-video-1.5' ? model.maxAttachments! : 7;
+  return mode === 'text' ? 0 : 1;
+}
+
 export function getOptions(model: AIModel, params: Parameters = {}, mode: VideoMode = 'text'): Option[] {
   switch (modelKind(model)) {
+    // The API samples temperature above 1 and top_p above 0.95 as those caps.
     case 'chat': return [
       select('sampling', 'Управление вариативностью', ['default', 'temperature', 'top_p'], 'default'),
-      ...(params.sampling === 'temperature' ? [number('temperature', 'Температура', 0, 2, 0.7, 0.1)] : []),
-      ...(params.sampling === 'top_p' ? [number('top_p', 'Top P', 0, 1, 1, 0.05)] : []),
+      ...(params.sampling === 'temperature' ? [number('temperature', 'Температура', 0, 1, 0.7, 0.1)] : []),
+      ...(params.sampling === 'top_p' ? [number('top_p', 'Top P', 0, 0.95, 0.95, 0.05)] : []),
       number('max_output_tokens', 'Лимит токенов (0 = API по умолчанию)', 0, model.contextWindow ?? 128000, 0),
-      ...(model.supportedParams?.reasoningEfforts ? [select('reasoning_effort', 'Усилие рассуждений', model.supportedParams.reasoningEfforts, model.id === 'grok-4.3' ? 'low' : 'high')] : []),
+      ...(model.supportedParams?.reasoningEfforts ? [select('reasoning_effort', 'Усилие рассуждений', model.supportedParams.reasoningEfforts, ['grok-4.3', MULTI_AGENT_MODEL].includes(model.id) ? 'low' : 'high')] : []),
       select('response_format', 'Формат ответа', ['text', 'json_object', 'json_schema'], 'text'),
       ...(params.response_format === 'json_schema' ? [text('json_schema', 'JSON Schema: {name, schema, strict}')] : []),
       select('image_detail', 'Детализация входных изображений', ['auto', 'low', 'high'], 'auto'),
       text('instructions', 'Системная инструкция'),
-      bool('web_search', 'Поиск в интернете'), bool('x_search', 'Поиск в X'),
-      bool('guideline_nsfw', 'Фильтр NSFW'), bool('guideline_violence', 'Фильтр насилия'), bool('guideline_profanity', 'Фильтр нецензурной лексики'),
+      bool('web_search', 'Поиск в интернете'), bool('x_search', 'Поиск в X'), bool('code_execution', 'Выполнение кода'),
+      // Multi-agent requests with guidelines fail with HTTP 400.
+      ...(model.id !== MULTI_AGENT_MODEL ? [
+        bool('image_generation', 'Создание изображений'),
+        bool('guideline_nsfw', 'Фильтр NSFW'), bool('guideline_violence', 'Фильтр насилия'), bool('guideline_profanity', 'Фильтр нецензурной лексики'),
+      ] : []),
     ];
     case 'image': return [
       select('resolution', 'Разрешение', model.supportedParams?.resolutions ?? ['1k', '2k'], '1k'),
@@ -63,7 +78,8 @@ export function getOptions(model: AIModel, params: Parameters = {}, mode: VideoM
       ...(mode !== 'edit' ? [number('duration', mode === 'extend' ? 'Продление, секунд' : 'Длительность, секунд', mode === 'extend' ? 2 : 1, mode === 'extend' ? 10 : model.id === 'grok-imagine-video' && mode === 'reference' ? 10 : 15, mode === 'extend' ? 6 : 8)] : []),
       ...(!['edit', 'extend'].includes(mode) ? [
         select('resolution', 'Разрешение', ['grok-imagine-video-1.5', 'grok-imagine-video-1.5-lite'].includes(model.id) && mode !== 'reference' ? ['480p', '720p', '1080p'] : ['480p', '720p'], '480p'),
-        select('aspect_ratio', 'Пропорции', ['', ...videoRatios], ''),
+        // An animated image keeps its own ratio; the API ignores aspect_ratio there.
+        ...(mode === 'image' ? [] : [select('aspect_ratio', 'Пропорции', ['', ...videoRatios], '')]),
       ] : []),
       ...((['grok-imagine-video-1.5', 'grok-imagine-video-1.5-lite'].includes(model.id)) ? [bool('generate_audio', 'Генерировать звук', true)] : []),
     ];
@@ -78,9 +94,10 @@ export function getOptions(model: AIModel, params: Parameters = {}, mode: VideoM
       text('replace', 'Замены произношения (JSON)'),
     ];
     case 'stt': return [
-      select('language', 'Язык форматирования', params.format ? sttLanguages.filter(Boolean) : sttLanguages, params.format ? 'ru' : ''), bool('format', 'Форматировать числа и валюты'),
+      select('language', 'Язык форматирования', params.format ? sttFormatLanguages : sttLanguages, params.format ? 'ru' : ''), bool('format', 'Форматировать числа и валюты'),
       bool('diarize', 'Различать говорящих'), bool('multichannel', 'Разделять аудиоканалы'), bool('filler_words', 'Слова-паразиты'),
-      number('vad_threshold', 'Порог активности речи', 0, 1, 0.5, 0.05),
+      number('vad_threshold', 'Порог активности речи', 0, 1, 0, 0.05),
+      select('redact', 'Скрыть чувствительные данные', ['', 'pii', 'pci', 'phi', 'all'], ''),
       select('audio_format', 'Формат входа', ['', 'pcm', 'mulaw', 'alaw'], ''),
       ...(params.audio_format ? [select('sample_rate', 'Частота RAW, Гц', sampleRates, 24000), ...(params.multichannel ? [number('channels', 'Каналы RAW', 2, 8, 2)] : [])] : []),
       text('keyterms', 'Ключевые слова (по одному на строку)'),

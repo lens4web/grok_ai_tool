@@ -4,12 +4,12 @@
 
 **A self-hosted, privacy-first web workspace and hardened API proxy for the full xAI Grok ecosystem.**
 
-[![Next.js 16](https://img.shields.io/badge/Next.js-16.3.6-black?style=flat&logo=next.js)](https://nextjs.org/)
-[![React 19](https://img.shields.io/badge/React-19.2.8-blue?style=flat&logo=react)](https://react.dev/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16.5.3-black?style=flat&logo=next.js)](https://nextjs.org/)
+[![React 19](https://img.shields.io/badge/React-19.3.1-blue?style=flat&logo=react)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue?style=flat&logo=typescript)](https://www.typescriptlang.org/)
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-38bdf8?style=flat&logo=tailwindcss)](https://tailwindcss.com/)
 [![Node.js](https://img.shields.io/badge/Node.js-22+-green?style=flat&logo=node.js)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/Tests-80%20passing-brightgreen?style=flat)](https://github.com/lens4web/grok_ai_tool)
+[![Tests](https://img.shields.io/badge/Tests-92%20passing-brightgreen?style=flat)](https://github.com/lens4web/grok_ai_tool)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 [Features](#-key-features) • [Security & Privacy](#-security--privacy-architecture) • [Supported Models](#-supported-models--capabilities) • [Getting Started](#-getting-started) • [Deployment](#-production-deployment) • [Testing](#-testing--quality-assurance)
@@ -29,12 +29,14 @@ Designed from the ground up with **zero-trust security principles**, Grok AI Stu
 ## ✨ Key Features
 
 ### 🧠 1. Text Generation & Deep Reasoning
-- **Next-Gen Models**: Direct support for `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20`, and `grok-build-0.1`.
+- **Next-Gen Models**: Direct support for `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, and `grok-4.20` (reasoning, non-reasoning and multi-agent).
+- **Streaming Conversations**: Answers and reasoning summaries appear as they are written. The model remembers earlier messages, and an answer can be stopped or retried.
+- **Rich Answers**: Tables, lists and code blocks with a copy button.
 - **Reasoning Controls**: Adjust reasoning effort (`none`, `low`, `medium`, `high`, `xhigh`) for models that support chain-of-thought exploration.
-- **Custom Moderation Guidelines**: Optional per-request `guidelines` toggles to enforce `decline` policies for `nsfw`, `violence`, and `profanity`.
-- **Search Augmentation**: Toggle live Web Search and X (Twitter) search grounding for up-to-the-minute real-world information.
+- **Custom Moderation Guidelines** (not available for multi-agent): Optional per-request `guidelines` toggles to enforce `decline` policies for `nsfw`, `violence`, and `profanity`.
+- **Server-Side Tools**: Toggle Web Search, X search, Python code execution and image creation inside a chat.
 - **Structured Outputs**: Full support for JSON Mode and strict `JSON Schema` validation.
-- **System Instructions**: Set dedicated system directives, control token budgets, and fine-tune sampling parameters (`temperature` vs `top_p`).
+- **System Instructions**: Set dedicated system directives, control token budgets, and fine-tune sampling parameters (`temperature` 0–1 or `top_p` 0–0.95, the caps xAI applies).
 
 ### 🎨 2. Image Studio (Generation & Inpainting)
 - **Imagine Image 2.0 & Classic**: Create photorealistic images with `grok-imagine-image-2.0` and classic `grok-imagine-image`.
@@ -46,7 +48,8 @@ Designed from the ground up with **zero-trust security principles**, Grok AI Stu
 ### 🎬 3. Video Synthesis Studio
 - **`grok-imagine-video-1.5`**:
   - Multi-prompt multimodal video generation (text-to-video, image animation, reference images).
-  - High resolutions: 480p, 720p, and 1080p.
+  - High resolutions: 480p, 720p, and native 1080p (references: up to 720p).
+  - Up to 14 reference images.
   - Duration from 1 to 15 seconds.
   - **Character & Style Anchors**: Assign roles to uploaded images (Reference `<IMAGE_1>`, Locked First Frame `<IMAGE_0>`, Locked Last Frame, or Keyframes at precise timestamps).
   - **Multi-Voice Audio Binding**: Attach up to 3 preset voices (`<AUDIO_0>`, `<AUDIO_1>`, `<AUDIO_2>`) directly bound to characters in the prompt.
@@ -68,6 +71,7 @@ Designed from the ground up with **zero-trust security principles**, Grok AI Stu
   - Up to 60,000 characters per synthesis request.
 - **Voice Transcribe 2.0 (STT)**:
   - Fast, accurate multipart transcription via `/v1/stt`.
+  - 38+ languages with automatic detection and optional redaction of personal, payment and health data.
   - Speaker diarization, channel separation, voice activity detection (VAD), number formatting, and filler word filtering.
 - **Grok Voice 3.0 (Realtime Voice)**:
   - Flagship Speech-to-Speech interaction via WebSocket (`grok-voice-3.0`) with ephemeral session tokens.
@@ -77,7 +81,9 @@ Designed from the ground up with **zero-trust security principles**, Grok AI Stu
 - **20 Languages Supported**: English, Russian, Spanish, French, German, Portuguese, Italian, Chinese, Japanese, Korean, Arabic, Hindi, Bengali, Turkish, Indonesian, Vietnamese, Thai, Ukrainian, Persian, and Urdu.
 - **Native RTL Layouts**: Full Right-to-Left (RTL) mirroring and typography for Arabic, Persian, and Urdu.
 - **Dynamic Theming**: Seamless Dark, Light, and System themes that persist across sessions without reloading or losing input state.
-- **Per-Model In-Memory Drafts**: Switching between models preserves each model's text, attachments, selected options, and active request IDs in an isolated draft state.
+- **Per-Model Workspaces**: Every model keeps its own text, attachments, settings and result history in memory. Switching models never interrupts a running generation.
+- **Connected Media Flow**: Send a finished image to editing or animation, and a finished video to editing or extension, in one click.
+- **Fast Input**: Drag and drop or paste files, send with Ctrl/⌘ + Enter, and open rarely used options only when needed.
 
 ---
 
@@ -134,7 +140,7 @@ Grok AI Studio is architected specifically to safely operate in untrusted enviro
 
 | Capability | Models | Endpoints & Key Parameters |
 | :--- | :--- | :--- |
-| **Reasoning & Chat** | `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20`, `grok-build-0.1` | `/v1/responses`<br>• Temperature / Top-P<br>• Reasoning effort (`none`, `low`, `medium`, `high`, `xhigh`)<br>• Custom moderation `guidelines` (`nsfw`, `violence`, `profanity`)<br>• Web & X search grounding<br>• JSON Schema structured output |
+| **Reasoning & Chat** | `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20` | `/v1/responses`<br>• Temperature / Top-P<br>• Reasoning effort (`none`, `low`, `medium`, `high`, `xhigh`)<br>• Custom moderation `guidelines` (`nsfw`, `violence`, `profanity`)<br>• Streaming, multi-turn history<br>• Web & X search, code execution, image creation<br>• JSON Schema structured output |
 | **Image Synthesis** | `grok-imagine-image-2.0`<br>`grok-imagine-image` | `/images/generations`, `/images/edits`<br>• Aspect ratios: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 21:9, 5:2<br>• Quality modes (`auto`, `low`, `medium`) & 1k/1.5k/2k<br>• Up to 5 reference images |
 | **Video 1.5** | `grok-imagine-video-1.5` | `/v1/videos/generations`<br>• Text-to-video, image animation, multi-reference<br>• Keyframes, locked start & end frames<br>• Reference voice binding (`<AUDIO_0>`…`<AUDIO_2>`)<br>• Resolutions: 480p, 720p, 1080p |
 | **Video 1.5 Lite** | `grok-imagine-video-1.5-lite` | `/v1/videos/generations`<br>• Ultra-fast generation with native lip-sync audio<br>• Single-image animation or text-to-video<br>• Resolutions: 480p, 720p, 1080p |
@@ -287,7 +293,7 @@ To use the workflow, configure the following **GitHub Repository Secrets**:
 The codebase includes an extensive test suite verifying API payload transformations, security headers, media proxy validation, and schema definitions without consuming any paid xAI API credits:
 
 ```bash
-# Run unit and integration tests (80 tests)
+# Run unit and integration tests (92 tests)
 npm test
 
 # Run ESLint validation
@@ -337,5 +343,5 @@ Distributed under the **MIT License**. See `LICENSE` for more information.
 
 ## 🤝 Acknowledgments
 
-- Built for the **[xAI Developer Community](https://docs.x.ai/)**.
+- Built for the **[xAI Developer Community](https://docs.grok.com/)**.
 - Designed and maintained by [lens4web.com](https://lens4web.com).
